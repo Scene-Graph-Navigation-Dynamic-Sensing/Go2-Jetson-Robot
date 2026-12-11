@@ -1,0 +1,15 @@
+# Settings on top of zed_wrapper's common and zed2i files.
+# Publishes 640x360 at 10 Hz: enough for the scene graph, light enough to record and
+# to send over Wi-Fi. TF publishing is switched off in robot.launch.py, because the
+# Go2 driver already publishes odom -> base_link.
+/**:
+  ros__parameters:
+    general:
+      grab_resolution: 'HD720'
+      grab_frame_rate: 15
+      pub_resolution: 'CUSTOM'
+      pub_downscale_factor: 2.0
+      pub_frame_rate: 10.0
+    depth:
+      min_depth: 0.3
+      max_depth: 10.0

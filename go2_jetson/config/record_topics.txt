@@ -1,0 +1,17 @@
+# Topics saved in an offline run. One per line; lines starting with # are skipped.
+/tf
+/tf_static
+/odom
+/imu
+/joint_states
+/go2_states
+/scan
+/point_cloud2
+/map
+/zed/zed_node/rgb/image_rect_color/compressed
+/zed/zed_node/rgb/camera_info
+/zed/zed_node/depth/depth_registered
+/zed/zed_node/depth/camera_info
+/zed/zed_node/odom
+/zed/zed_node/imu/data
+/go2_jetson/status
