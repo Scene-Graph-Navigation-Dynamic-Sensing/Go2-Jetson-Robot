@@ -1,0 +1,34 @@
+// zenoh-bridge-ros2dds on the Jetson. Only the topics listed here cross to the server.
+// The server address comes from SERVER in robot.env (see online.launch.py).
+{
+  mode: "client",
+  plugins: {
+    ros2dds: {
+      allow: {
+        // robot -> server
+        publishers: [
+          "/tf", "/tf_static", "/odom", "/map", "/scan",
+          "/zed/zed_node/rgb/image_rect_color/compressed",
+          "/zed/zed_node/rgb/camera_info",
+          "/zed/zed_node/depth/depth_registered",
+          "/zed/zed_node/depth/camera_info",
+          "/go2_jetson/status",
+        ],
+        // server -> robot. Motion only as Nav2 goals or checked actions, never
+        // raw velocity or webrtc_req.
+        subscribers: ["/server/heartbeat", "/server/action"],
+        action_servers: ["/navigate_to_pose"],
+        service_servers: [],
+        service_clients: [],
+        action_clients: [],
+      },
+      // keep Wi-Fi load down
+      pub_max_frequencies: [
+        "/zed/zed_node/rgb/image_rect_color/compressed=5",
+        "/zed/zed_node/depth/depth_registered=2",
+        "/scan=5",
+        "/map=0.5",
+      ],
+    },
+  },
+}

@@ -1,0 +1,26 @@
+// zenoh-bridge-ros2dds on the lab server: waits for the robot to connect.
+// Run: zenoh-bridge-ros2dds -c zenoh_server.json5 -d <ROS_DOMAIN_ID>
+// Use a domain other than the Isaac sim's (100), so robot and sim never mix.
+{
+  mode: "router",
+  listen: { endpoints: ["tcp/0.0.0.0:7447"] },
+  plugins: {
+    ros2dds: {
+      allow: {
+        publishers: ["/server/heartbeat", "/server/action"],
+        subscribers: [
+          "/tf", "/tf_static", "/odom", "/map", "/scan",
+          "/zed/zed_node/rgb/image_rect_color/compressed",
+          "/zed/zed_node/rgb/camera_info",
+          "/zed/zed_node/depth/depth_registered",
+          "/zed/zed_node/depth/camera_info",
+          "/go2_jetson/status",
+        ],
+        action_clients: ["/navigate_to_pose"],
+        service_servers: [],
+        service_clients: [],
+        action_servers: [],
+      },
+    },
+  },
+}
