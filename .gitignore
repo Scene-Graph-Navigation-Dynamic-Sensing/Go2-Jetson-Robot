@@ -1,0 +1,8 @@
+# colcon
+build/
+install/
+log/
+# recorded runs stay on the robot until uploaded
+runs/
+__pycache__/
+*.pyc
