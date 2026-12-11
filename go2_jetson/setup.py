@@ -1,0 +1,18 @@
+from glob import glob
+
+from setuptools import setup
+
+setup(
+    name="go2_jetson",
+    version="0.1.0",
+    packages=["go2_jetson"],
+    data_files=[
+        ("share/ament_index/resource_index/packages", ["resource/go2_jetson"]),
+        ("share/go2_jetson", ["package.xml"]),
+        ("share/go2_jetson/launch", glob("launch/*.launch.py")),
+        ("share/go2_jetson/config", glob("config/*")),
+    ],
+    install_requires=["setuptools"],
+    zip_safe=True,
+    entry_points={"console_scripts": ["gate = go2_jetson.gate_node:main"]},
+)
