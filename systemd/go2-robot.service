@@ -1,0 +1,16 @@
+# Template: scripts/install_service.sh fills @USER@ and @REPO@.
+[Unit]
+Description=Go2 robot driver, ZED camera and safety gate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+ExecStart=@REPO@/scripts/start.sh robot
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
