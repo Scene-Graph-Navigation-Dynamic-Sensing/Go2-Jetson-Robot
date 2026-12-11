@@ -4,41 +4,106 @@ Code for the Jetson on our Unitree Go2 Air. The Jetson drives the robot, reads t
 ZED 2i camera, and links the robot to the lab server, which builds and updates the
 scene graph.
 
-Status: plan only. Nothing here has run on the robot yet.
+**Status:** written before the robot was available. Nav2 and the safety gate were
+tested on a laptop with ROS 2 Humble; nothing has run on the Jetson, the Go2 or the
+ZED yet. Expect fixes on the first run.
 
 ## What runs on the Jetson
 
-- `go2_ros2_sdk` driver, connected to the Go2 over WebRTC
-- ZED 2i through `zed-ros2-wrapper`: colour, depth and camera pose
+- `go2_ros2_sdk` driver, connected to the Go2 over WebRTC (Wi-Fi)
+- ZED 2i through `zed-ros2-wrapper`: colour and depth at 640x360, 10 Hz
+- slam_toolbox: builds a map on the first run, localizes on it later
 - Nav2, so the robot avoids obstacles and stops if the server link drops
-- A link to the server over Tailscale (planned: `zenoh-bridge-ros2dds`, which carries
-  only the topics we list)
+- A safety gate: the only way the server can make the robot do anything besides
+  driving to a goal
+- `zenoh-bridge-ros2dds`: carries the listed topics to the server over Tailscale
 
-## Runs
+## Install
 
-**First run, offline.** The robot explores while the Jetson records colour, depth,
-odometry and TF to an MCAP rosbag on its own disk. No network needed. Afterwards
-one command copies the bag to the server, which builds the first scene graph.
+Needs a Jetson with JetPack 6 (Ubuntu 22.04, ROS 2 Humble) or JetPack 7 (Ubuntu 24.04,
+ROS 2 Jazzy), and internet for this step only.
 
-**Later runs, online.** The server sends goals and receives a reduced camera and
-depth stream, and updates the scene graph during the task. The Jetson's Nav2
-carries out the goals.
+```bash
+git clone https://github.com/Scene-Graph-Navigation-Dynamic-Sensing/Go2-Jetson-Robot.git
+cd Go2-Jetson-Robot
+./setup.sh
+```
 
-## Planned contents
+`setup.sh` reads the JetPack version and installs the matching ROS 2, the ZED SDK
+(5.6 by default), Nav2, slam_toolbox, the Zenoh bridge and the ZED ROS wrapper, then
+builds everything in `~/robot_ws`. It reuses a `go2_ros2_sdk` build it finds in your
+home folder. It is safe to run again. `scripts/check.sh` shows what is installed and
+reachable.
 
-- `setup.sh`: installs everything and is safe to run again. Detects the JetPack
-  version and picks the matching ZED SDK.
-- Launch files: `robot`, `record`, `online`
-- `upload_run.sh`: copies a recorded run to the server
-- `update.sh` and systemd services, for remote updates
+Then edit `robot.env`: `ROBOT_IP`, `SERVER`, `SERVER_SSH`, `SERVER_RUNS_DIR`, and
+`ZED_MOUNT` (measure where the camera sits on the robot).
 
-## Before work can start
+## Use
 
-- Jetson online on Tailscale, with SSH access, to read its JetPack version
-- Lab server on Tailscale
+```bash
+scripts/start.sh robot              # driver, camera and gate: check that it all works
+scripts/start.sh record kitchen     # first run, offline: drive with the remote
+scripts/save_map.sh kitchen         # before stopping the recording
+scripts/upload_run.sh               # later, when online: copy the run to the server
+scripts/start.sh online kitchen     # later runs: Nav2 and the server link
+```
+
+**First run, offline.** `record` maps the place with slam_toolbox and records colour,
+depth, lidar, odometry and TF to an MCAP rosbag in `~/go2_runs/`. No network needed.
+`save_map.sh` keeps the map for later runs in `~/go2_maps/`. `upload_run.sh` copies
+the run to the server, where the scene graph is built from it.
+
+**Later runs, online.** The robot localizes on the saved map and connects to the
+server. The server sends Nav2 goals in the map frame and a heartbeat. If the heartbeat
+stops for 3 seconds, the robot cancels its goals and stops.
+
+**Updates.** `scripts/update.sh` pulls this repo and rebuilds. `scripts/install_service.sh`
+starts `scripts/start.sh robot` at boot.
+
+## Server side
+
+On the lab server (also on Tailscale):
+
+```bash
+zenoh-bridge-ros2dds -c server/zenoh_server.json5 -d <domain>   # robot topics appear here
+python3 server/heartbeat.py                                     # keeps the robot's link alive
+python3 server/heartbeat.py --goal 1.0 0.0 0.0                  # test: one Nav2 goal
+```
+
+Use a ROS domain other than the Isaac sim's (100), so robot and sim never mix.
+
+The server can send these actions on `/server/action` (`std_msgs/String`, e.g.
+`{"action": "stand_up"}`): `stop`, `stand_up`, `balance_stand`, `lie_down`,
+`rise_sit`, and with the enclosure off also `sit` and `hello`. Everything else is
+refused. Raw velocity and `webrtc_req` do not cross the link at all.
+
+## Files
+
+- `setup.sh`, `robot.env.example`
+- `scripts/`: start, save_map, upload_run, update, check, install_service, env
+- `go2_jetson/`: ROS package
+  - `launch/robot|record|online.launch.py`
+  - `go2_jetson/gate_node.py`, `safety.py`: the safety gate (tests in `test/`)
+  - `config/nav2_params.yaml` (Humble, from go2_ros2_sdk, slowed to 0.4 m/s),
+    `nav2_params_jazzy.yaml` (made by `tools/make_nav2_jazzy.py`),
+    `slam_localization.yaml`, `zed_override.yaml`, `record_topics.txt`,
+    `zenoh_robot.json5`
+- `server/`: Zenoh config and heartbeat for the server
+
+## Known risks for the first run
+
+- **Jazzy (JetPack 7):** `go2_ros2_sdk` is only tested on Ubuntu 22.04. Its build or
+  `twist_mux` may need changes on Jazzy.
+- **ZED topics:** names follow zed-ros2-wrapper `master`
+  (`/zed/zed_node/rgb/image_rect_color` and so on). Check them with `ros2 topic list`
+  and fix `record_topics.txt` and the Zenoh configs if they differ.
+- **Camera mount:** `ZED_MOUNT` defaults to placeholder values.
+- **Speeds:** Nav2 tops out at 0.4 m/s and 0.8 rad/s because of the enclosure.
 
 ## Safety
 
-Motion commands from the server are checked on the Jetson. While the enclosure is
-attached, moves that could damage it are refused, as in
-[Go2-Control-Dashboard](https://github.com/Scene-Graph-Navigation-Dynamic-Sensing/Go2-Control-Dashboard).
+The enclosure on the robot's back limits what is allowed, as in
+[Go2-Control-Dashboard](https://github.com/Scene-Graph-Navigation-Dynamic-Sensing/Go2-Control-Dashboard):
+`ENCLOSURE_ATTACHED=true` in `robot.env` refuses tilting moves, and flips, jumps and
+dances are never allowed from the server. The Unitree remote and app are not limited
+by this code. Keep the remote in hand on every run.
