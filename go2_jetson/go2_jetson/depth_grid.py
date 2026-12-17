@@ -67,9 +67,11 @@ class Grid:
         ok = (r >= 0) & (r < self.lo.shape[0]) & (c >= 0) & (c < self.lo.shape[1])
         return np.unique(r[ok] * self.lo.shape[1] + c[ok])
 
-    def update(self, free_xy, hit_xy):
-        xs = np.concatenate([free_xy[:, 0], hit_xy[:, 0]])
-        ys = np.concatenate([free_xy[:, 1], hit_xy[:, 1]])
+    def update(self, free_xy, hit_xy, keep_xy=None):
+        """keep_xy: extra points the grid must cover (around the robot), not marked."""
+        extra = np.zeros((0, 2)) if keep_xy is None else np.asarray(keep_xy, float).reshape(-1, 2)
+        xs = np.concatenate([free_xy[:, 0], hit_xy[:, 0], extra[:, 0]])
+        ys = np.concatenate([free_xy[:, 1], hit_xy[:, 1], extra[:, 1]])
         self.fit(xs, ys)
         flat = self.lo.reshape(-1)
         hits = self.cells(hit_xy[:, 0], hit_xy[:, 1])
@@ -119,6 +121,14 @@ def ray_samples(origin, ends, res, stop_before_end):
     return pts[keep]
 
 
+def robot_disc(xy, radius, res):
+    """Points on a res grid covering a disc around xy."""
+    r = np.arange(-radius, radius + res / 2, res / 2)
+    X, Y = np.meshgrid(r, r)
+    m = X ** 2 + Y ** 2 <= radius ** 2
+    return np.c_[X[m] + xy[0], Y[m] + xy[1]]
+
+
 def depth_points(depth, K, stride, max_range):
     """Camera-frame points (N x 3, optical frame) of every stride-th valid pixel."""
     d = depth[::stride, ::stride].astype(np.float32)
@@ -166,6 +176,8 @@ class DepthGrid(Node):
         # 0.15 m like Nav2's costmaps (nav2_zed.yaml): the floor, rugs and cables stay free.
         self.obstacle_min = float(p("obstacle_min", 0.15))
         self.min_neighbours = int(p("min_neighbours", 1))
+        self.robot_radius = float(p("robot_radius", 0.35))
+        self.margin = float(p("margin", 1.5))
         self.obstacle_max = float(p("obstacle_max", 1.0))
         initial = str(p("initial_map", ""))
         if initial:
@@ -204,8 +216,14 @@ class DepthGrid(Node):
         floor, obstacle = classify(pts, self.floor_tol, self.obstacle_min, self.obstacle_max)
         cam = np.array([o.x, o.y])
         free = np.concatenate([ray_samples(cam, floor[:, :2], self.grid.res, False),
-                               ray_samples(cam, obstacle[:, :2], self.grid.res, True)])
-        self.grid.update(free, obstacle[:, :2])
+                               ray_samples(cam, obstacle[:, :2], self.grid.res, True),
+                               # the robot stands on floor the camera cannot see (under and
+                               # behind it): mark it free, so Nav2 and the explorer can start
+                               robot_disc(cam, self.robot_radius, self.grid.res)])
+        # keep the grid at least `margin` around the robot: Nav2's global costmap takes its
+        # bounds from this map and refuses to plan when the robot is outside it
+        m = self.margin
+        self.grid.update(free, obstacle[:, :2], keep_xy=[cam - m, cam + m])
 
     def publish(self):
         if self.grid.lo.size == 0:

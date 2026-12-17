@@ -92,6 +92,21 @@ class GridTests(unittest.TestCase):
         self.assertTrue(all(cell(2.05, y) == 100 for y in (0.05, 0.25, 0.45)))
         self.assertEqual(g.occupancy(0)[int((0.05 - g.origin[1]) / 0.1), int((0.05 - g.origin[0]) / 0.1)], 100)
 
+    def test_grid_covers_the_robot_and_its_disc_is_free(self):
+        from go2_jetson.depth_grid import robot_disc
+        g = Grid(0.05)
+        cam = np.array([-0.002, -0.02])
+        hits = np.array([[2.0, y] for y in np.arange(-0.5, 0.5, 0.05)])
+        g.update(robot_disc(cam, 0.35, 0.05), hits, keep_xy=[cam - 1.5, cam + 1.5])
+        x0, y0 = g.origin
+        self.assertTrue(x0 <= cam[0] - 1.5 and y0 <= cam[1] - 1.5)
+        occ = g.occupancy(0)
+        r, c = int((cam[1] - y0) / 0.05), int((cam[0] - x0) / 0.05)
+        self.assertEqual(occ[r, c], -1)              # one update: not yet sure
+        for _ in range(2):
+            g.update(robot_disc(cam, 0.35, 0.05), hits, keep_xy=[cam - 1.5, cam + 1.5])
+        self.assertEqual(g.occupancy(0)[r, c], 0)
+
     def test_depth_points_and_height_bands(self):
         depth = np.full((4, 4), 2.0, np.float32)
         depth[0, 0] = np.nan
