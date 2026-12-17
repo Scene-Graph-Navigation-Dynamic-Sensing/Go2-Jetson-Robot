@@ -36,10 +36,20 @@ done
 for name in "$record" "$map"; do
   [[ -z "$name" || "$name" =~ ^[A-Za-z0-9_-]{1,40}$ ]] || { echo 'Run and map names must be 1-40 letters, digits, - or _' >&2; exit 1; }
 done
+source_="${MAP_SOURCE:-zed}"
+[[ "$source_" == zed || "$source_" == lidar ]] || { echo "MAP_SOURCE must be zed or lidar" >&2; exit 1; }
 if [[ -n "$map" ]]; then
   [[ "$slam" == false ]] || { echo 'Build map and Use saved map cannot run together' >&2; exit 1; }
-  [[ -f "$MAPS_DIR/$map.posegraph" ]] || { echo "No saved map $MAPS_DIR/$map.posegraph" >&2; exit 1; }
+  if [[ "$source_" == zed ]]; then
+    for ext in area yaml; do
+      [[ -f "$MAPS_DIR/$map.$ext" ]] || { echo "No saved ZED map $MAPS_DIR/$map.$ext" >&2; exit 1; }
+    done
+  else
+    [[ -f "$MAPS_DIR/$map.posegraph" ]] || { echo "No saved map $MAPS_DIR/$map.posegraph" >&2; exit 1; }
+  fi
 fi
+# ZED maps need the camera: the launch starts it with tracking whatever zed= says
+[[ "$source_" == zed && ( "$slam" == true || -n "$map" ) ]] && zed=true
 export GO2_DASHBOARD_COMMANDS="${DASHBOARD_REPO:-$(dirname "$repo")/Go2-Control-Dashboard}/commands.py"
 [[ -f "$GO2_DASHBOARD_COMMANDS" ]] || { echo "Missing command catalog: $GO2_DASHBOARD_COMMANDS" >&2; exit 1; }
 mkdir -p "$HOME/.local/state/go2"

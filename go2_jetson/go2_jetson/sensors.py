@@ -12,10 +12,11 @@ RUN_NAME = re.compile(r"[A-Za-z0-9_-]{1,40}")
 DEFAULT_MOUNT = "0.25 0.0 0.12 0.0 0.0 0.0"
 
 
-def zed_camera(go2_jetson_share, zed_wrapper_share, condition=None):
-    """zed-ros2-wrapper with our 640x360, 10 Hz settings.
+def zed_camera(go2_jetson_share, zed_wrapper_share, condition=None, override=None):
+    """zed-ros2-wrapper with our 640x360, 10 Hz settings (or `override`, a params file).
 
-    The Go2 driver owns odom -> base_link, so the ZED publishes no odom or map TF.
+    The Go2 driver owns odom -> base_link, so the ZED publishes no odom or map TF;
+    with tracking on, zed_localization turns its pose into map -> odom.
     The wrapper still publishes its own URDF: zed_camera_link -> the optical frames.
     """
     extra = {"condition": condition} if condition is not None else {}
@@ -25,7 +26,7 @@ def zed_camera(go2_jetson_share, zed_wrapper_share, condition=None):
             # Our unit reports itself as a ZED 2 (USB id 2b03:f780). Set ZED_MODEL in robot.env.
             "camera_model": os.environ.get("ZED_MODEL", "zed2"), "camera_name": "zed",
             "publish_tf": "false", "publish_map_tf": "false",
-            "ros_params_override_path": os.path.join(go2_jetson_share, "config", "zed_override.yaml"),
+            "ros_params_override_path": override or os.path.join(go2_jetson_share, "config", "zed_override.yaml"),
         }.items(), **extra)
 
 

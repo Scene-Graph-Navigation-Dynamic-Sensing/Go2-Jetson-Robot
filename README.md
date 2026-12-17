@@ -30,12 +30,22 @@ Camera and recording from the dashboard (branch `feat/zed-camera`, needs the
 ZED wrapper built in `ZED_WS`): tick **ZED camera** to start the camera with its
 mount TF (`ZED_MOUNT`), and type a **Record** run name to write an MCAP bag of
 `record_topics.txt` to `~/go2_runs/<date>_<time>_<name>`. With **Build map** on,
-**Save map** stores the slam_toolbox map in `~/go2_maps` and in the run folder.
+**Save map** stores the map in `~/go2_maps` and in the run folder.
 Recording stops on Disconnect. Convert a run for the scene graph pipeline with
 `scripts/prepare_go2_bag.py` in the main repository.
 
-**Use saved map** localizes on a map saved earlier (slam_toolbox localization,
-started through its own lifecycle launch). With **Navigation** on, the Map tab
+Maps and the robot's position come from the ZED SDK by default (`MAP_SOURCE=zed`
+in `robot.env`, `go2_jetson/zed_mapping.py`): its positional tracking (GEN_3, IMU,
+Go2 leg odometry as the motion prior, area memory for loop closure) gives the
+pose, `zed_localization` turns it into `map -> odom` (the Go2 driver keeps
+`odom -> base_link`), and `depth_grid` builds `/map` from ZED depth. Build map and
+Use saved map start the ZED by themselves. A saved map is `<name>.area` (the ZED
+relocalizes in it) plus `<name>.pgm/.yaml` (the grid). Set `BASE_HEIGHT` so the
+map's floor is at z = 0. The health panel shows the tracking state; while the
+ZED is lost, `map -> odom` stops and Nav2 stops with it. `MAP_SOURCE=lidar` keeps
+slam_toolbox on the Go2 lidar.
+
+**Use saved map** localizes on a map saved earlier. With **Navigation** on, the Map tab
 takes a click (and a drag to aim) as a Nav2 goal. The dashboard also lists and
 deletes runs and maps, edits `ZED_MOUNT` in `robot.env`, and shows topic rates
 and Jetson load. `dashboard_driver.sh` takes named arguments
@@ -43,8 +53,7 @@ and Jetson load. `dashboard_driver.sh` takes named arguments
 
 **Ask the robot** (the command box) publishes the text on `/task/command` and
 shows what the planner reports on `/task/status`; see
-[docs/task_topics.md](docs/task_topics.md). Until the server planner exists,
-`scripts/task_stub.sh` runs a test planner that understands `go to X Y`.
+[docs/task_topics.md](docs/task_topics.md).
 
 The full-stack setup below is for subsequent milestones.
 
@@ -52,7 +61,7 @@ The full-stack setup below is for subsequent milestones.
 
 - `go2_ros2_sdk` driver, connected to the Go2 over WebRTC (Wi-Fi)
 - ZED 2 through `zed-ros2-wrapper`: colour and depth at 640x360, 10 Hz
-- slam_toolbox: builds a map on the first run, localizes on it later
+- ZED SDK tracking and a depth grid: builds a map on the first run, localizes on it later
 - Nav2, so the robot avoids obstacles and stops if the server link drops
 - A safety gate: the only way the server can make the robot do anything besides
   driving to a goal

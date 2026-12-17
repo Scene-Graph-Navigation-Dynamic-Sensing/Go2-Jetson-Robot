@@ -2,7 +2,9 @@
 
 zed:=true starts the ZED with its mount TF. record:=<name> writes a bag of
 record_topics.txt to $RUNS_DIR/<date>_<time>_<name> (an empty name records nothing).
-map:=<name> localizes on $MAPS_DIR/<name>.posegraph (saved with Save map) instead of mapping.
+slam:=true builds a map; map:=<name> localizes on one saved with Save map. Both use the
+ZED SDK's tracking and a depth grid (go2_jetson/zed_mapping.py, which also starts the
+ZED), or slam_toolbox on the Go2 lidar when MAP_SOURCE=lidar in robot.env.
 """
 import os
 from pathlib import Path
@@ -17,6 +19,7 @@ from launch.substitutions import LaunchConfiguration
 from go2_jetson.dashboard_navigation import navigation_nodes
 from go2_jetson.sensors import bag_recorder, zed_camera, zed_mount_tf
 from go2_jetson.slam import localization as slam_localization
+from go2_jetson.zed_mapping import map_source, zed_mapping
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch_ros.actions import Node
@@ -27,17 +30,33 @@ def recorder(context):
     return [bag_recorder(get_package_share_directory("go2_jetson"), name)] if name else []
 
 
-def localization(context):
+def mapping(context):
+    """Build map (slam:=true) or Use saved map (map:=<name>), from the ZED or the lidar."""
     name = LaunchConfiguration("map").perform(context).strip()
-    if not name:
+    build = LaunchConfiguration("slam").perform(context) == "true"
+    if not (name or build):
         return []
     maps = os.path.expanduser(os.environ.get("MAPS_DIR", "~/go2_maps"))
-    return [slam_localization(os.path.join(maps, name))]
+    if map_source() == "zed":
+        return [*zed_mapping(get_package_share_directory("go2_jetson"),
+                             get_package_share_directory("zed_wrapper"), maps, name), zed_mount_tf()]
+    if name:
+        return [slam_localization(os.path.join(maps, name))]
+    share = Path(get_package_share_directory("go2_robot_sdk"))
+    return [IncludeLaunchDescription(PythonLaunchDescriptionSource(str(Path(
+        get_package_share_directory("slam_toolbox")) / "launch" / "online_async_launch.py")),
+        launch_arguments={"slam_params_file": str(share / "config" / "mapper_params_online_async.yaml"),
+                          "use_sim_time": "false"}.items())]
+
+
+def zed_maps(context):
+    return map_source() == "zed" and (LaunchConfiguration("slam").perform(context) == "true"
+                                      or bool(LaunchConfiguration("map").perform(context).strip()))
 
 
 def camera(context):
-    if LaunchConfiguration("zed").perform(context) != "true":
-        return []
+    if LaunchConfiguration("zed").perform(context) != "true" or zed_maps(context):
+        return []   # mapping() already starts the ZED, with tracking
     # Looked up only when asked for, so the dashboard still starts without the ZED wrapper.
     return [zed_camera(get_package_share_directory("go2_jetson"), get_package_share_directory("zed_wrapper")),
             zed_mount_tf()]
@@ -66,12 +85,7 @@ def generate_launch_description():
         DeclareLaunchArgument("map", default_value="", description="saved map to localize on; empty = none"),
         *handlers, gate, driver,
         OpaqueFunction(function=camera),
-        OpaqueFunction(function=localization),
-        IncludeLaunchDescription(PythonLaunchDescriptionSource(str(Path(
-            get_package_share_directory("slam_toolbox")) / "launch" / "online_async_launch.py")),
-            condition=IfCondition(LaunchConfiguration("slam")),
-            launch_arguments={"slam_params_file": str(share / "config" / "mapper_params_online_async.yaml"),
-                              "use_sim_time": "false"}.items()),
+        OpaqueFunction(function=mapping),
         *navigation_nodes(get_package_share_directory("go2_jetson"),
                           condition=IfCondition(LaunchConfiguration("nav2"))),
         Node(package="robot_state_publisher", executable="robot_state_publisher",
