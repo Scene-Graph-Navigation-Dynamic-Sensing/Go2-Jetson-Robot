@@ -58,9 +58,12 @@ class ControlPolicy:
         if not any(values):
             self.halt()
             return self.velocity
-        if not self.enabled or not self.live():
-            self.stop("Resume required; check robot telemetry")
-            raise ValueError(self.reason)
+        if not self.enabled:
+            raise ValueError("Resume required")
+        if not self.live():
+            # no data from the robot: do not move now, but stay enabled (no Resume needed)
+            self.halt()
+            raise ValueError("Robot telemetry is missing or stale")
         scale = min(1.0, self.max_linear / math.hypot(x, y)) if x or y else 1.0
         self.velocity = (x * scale, y * scale, max(-self.max_turn, min(self.max_turn, yaw)))
         self.command_at = self.clock()
@@ -68,10 +71,12 @@ class ControlPolicy:
         return self.velocity
 
     def tick(self):
+        # Gaps only halt (zero velocity). They no longer disable the gate, so motion
+        # continues with the next command without a Resume. Stop and bad input still latch.
         if self.enabled and not self.live():
-            self.stop("Robot telemetry lost")
+            self.halt()
         elif self.command_at is not None and self.clock() - self.command_at >= self.command_timeout:
-            self.stop("Driving commands expired")
+            self.halt()
         return self.velocity if self.enabled else (0.0, 0.0, 0.0)
 
     def request_allowed(self, topic, api, parameter):

@@ -22,10 +22,12 @@ class ControlPolicyTest(unittest.TestCase):
         self.ready()
         self.assertEqual(self.gate.drive(0.1, 0, 0), (0.1, 0, 0))
         self.now += 0.41
-        self.assertEqual(self.gate.tick(), (0, 0, 0))
-        self.assertFalse(self.gate.enabled)
         self.gate.observe()
-        with self.assertRaises(ValueError):
+        self.assertEqual(self.gate.tick(), (0, 0, 0))      # commands expired: halted
+        self.assertTrue(self.gate.enabled)                 # but no Resume needed
+        self.assertEqual(self.gate.drive(0.1, 0, 0), (0.1, 0, 0))
+        self.gate.stop()
+        with self.assertRaises(ValueError):                # the Stop button still latches
             self.gate.drive(0.1, 0, 0)
         self.gate.resume()
         self.assertEqual(self.gate.tick(), (0, 0, 0))
@@ -45,13 +47,16 @@ class ControlPolicyTest(unittest.TestCase):
                     self.gate.drive(value, 0, 0)
                 self.assertFalse(self.gate.enabled)
 
-    def test_telemetry_loss_latches_when_idle(self):
+    def test_telemetry_gap_halts_without_latching(self):
         self.ready()
+        self.gate.drive(0.1, 0, 0)
         self.now += 1.1
-        self.gate.tick()
-        self.assertFalse(self.gate.enabled)
+        self.assertEqual(self.gate.tick(), (0, 0, 0))
+        with self.assertRaises(ValueError):                # no motion while the robot is silent
+            self.gate.drive(0.1, 0, 0)
+        self.assertTrue(self.gate.enabled)
         self.gate.observe()
-        self.assertFalse(self.gate.enabled)
+        self.assertEqual(self.gate.drive(0.1, 0, 0), (0.1, 0, 0))
 
     def test_requests_delegate_to_shared_catalog_and_fail_closed(self):
         from unittest.mock import Mock

@@ -18,7 +18,7 @@ except ImportError:
 @unittest.skipUnless(os.environ.get('GO2_GATE_TEST_ISOLATED') == '1',
                      'Set GO2_GATE_TEST_ISOLATED=1 in an isolated ROS domain')
 class GateWireTest(unittest.TestCase):
-    def test_watchdog_blocks_further_motion_until_resume(self):
+    def test_watchdog_halts_and_motion_resumes_without_resume(self):
         rclpy.init()
         gate = DashboardGate()
         peer = rclpy.create_node('dashboard_gate_test_peer')
@@ -50,21 +50,17 @@ class GateWireTest(unittest.TestCase):
             self.assertTrue(moves)
             self.assertLessEqual((moves[-1].linear.x ** 2 + moves[-1].linear.y ** 2) ** 0.5, 0.200001)
             spin(0.5)
-            self.assertFalse(gate.policy.enabled)
-            self.assertTrue(any(r.api_id == 1003 for r in requests))
+            self.assertTrue(gate.policy.enabled)
+            self.assertEqual(gate.policy.velocity, (0.0, 0.0, 0.0))
             count = len(moves)
             drive.publish(msg)
             spin(0.25)
-            self.assertEqual(len(moves), count)
-            future = enable.call_async(SetBool.Request(data=True))
-            spin(0.2)
-            self.assertTrue(future.result().success)
-            spin(0.15)
-            self.assertEqual(len(moves), count)
-            # Telemetry loss also latches, even while idle.
+            self.assertGreater(len(moves), count)
+            # Telemetry loss halts motion but does not latch: no Resume afterwards.
             peer.destroy_timer(timer)
             spin(1.2)
-            self.assertFalse(gate.policy.enabled)
+            self.assertTrue(gate.policy.enabled)
+            self.assertEqual(gate.policy.velocity, (0.0, 0.0, 0.0))
             # The full catalog reaches the driver-facing topic, with enclosure guards.
             timer = peer.create_timer(0.05, lambda: telemetry.publish(Go2State()))
             spin(0.15)
@@ -91,7 +87,7 @@ class GateWireTest(unittest.TestCase):
             self.assertLessEqual((custom[-1]["x"] ** 2 + custom[-1]["y"] ** 2) ** 0.5, 0.200001)
             self.assertEqual(custom[-1]["yaw"], 0.5)
             spin(0.4)
-            self.assertFalse(gate.policy.enabled)
+            self.assertEqual(gate.policy.velocity, (0.0, 0.0, 0.0))  # expired: halted, still enabled
             cancellations = []
             def on_cancel(request, response):
                 cancellations.append(request)
