@@ -16,5 +16,6 @@ setup(
     zip_safe=True,
     entry_points={"console_scripts": ["gate = go2_jetson.gate_node:main",
                                        "dashboard_gate = go2_jetson.dashboard_gate:main",
-                                       "task_stub = go2_jetson.task_stub:main"]},
+                                       "task_stub = go2_jetson.task_stub:main",
+                                       "task_goals = go2_jetson.task_goals:main"]},
 )
