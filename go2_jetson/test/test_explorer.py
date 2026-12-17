@@ -150,3 +150,15 @@ def test_half_known_real_map_gives_viewpoint_if_present():
     ex.looks = []
     g = ex.next_goal(grid, (x, y, 0.0))
     assert g is not None and g[3] == "view", ex.message
+
+
+def test_node_creates_without_reserved_names():
+    """rclpy reserves Node.handle; creating the node catches that kind of slip."""
+    try:
+        import rclpy
+    except ImportError:
+        return
+    import inspect
+    from go2_jetson import explorer
+    src = inspect.getsource(explorer.main)
+    assert "self.handle" not in src

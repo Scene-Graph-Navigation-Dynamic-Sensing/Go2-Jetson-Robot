@@ -212,7 +212,7 @@ def main():
             self.tf = Buffer()
             self.tf_listener = TransformListener(self.tf, self)
             self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose")
-            self.map_msg, self.handle, self.goal_sent_at, self.busy = None, None, 0.0, False
+            self.map_msg, self.goal_handle, self.goal_sent_at, self.busy = None, None, 0.0, False
             self.create_timer(1.0, self.step)
             self.publish()
 
@@ -254,12 +254,12 @@ def main():
             self.publish()
 
         def cancel(self):
-            if self.handle is not None:
-                self.handle.cancel_goal_async()
-            self.handle, self.busy = None, False
+            if self.goal_handle is not None:
+                self.goal_handle.cancel_goal_async()
+            self.goal_handle, self.busy = None, False
 
         def step(self):
-            if self.busy and self.handle is not None and time.monotonic() - self.goal_sent_at > self.goal_timeout:
+            if self.busy and self.goal_handle is not None and time.monotonic() - self.goal_sent_at > self.goal_timeout:
                 self.get_logger().warning("goal took too long; skipping it")
                 self.cancel()
                 self.ex.goal_finished(False)
@@ -291,13 +291,13 @@ def main():
                 self.busy = False
                 self.ex.goal_finished(False)
                 return
-            self.handle = handle
+            self.goal_handle = handle
             handle.get_result_async().add_done_callback(lambda f, h=handle: self.on_result(f, h))
 
         def on_result(self, future, handle):
-            if handle is not self.handle:   # an old goal (canceled or timed out)
+            if handle is not self.goal_handle:   # an old goal (canceled or timed out)
                 return
-            self.handle, self.busy = None, False
+            self.goal_handle, self.busy = None, False
             ok = future.result().status == GoalStatus.STATUS_SUCCEEDED
             self.ex.goal_finished(ok)
             self.publish()
