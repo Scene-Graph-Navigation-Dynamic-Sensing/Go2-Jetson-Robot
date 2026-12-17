@@ -1,3 +1,5 @@
+// Not used now: the server talks Zenoh directly with robot_link in the main
+// repository (no ROS needed there). Kept for a server that runs ROS 2 itself.
 // zenoh-bridge-ros2dds on the lab server: waits for the robot to connect.
 // Run: zenoh-bridge-ros2dds -c zenoh_server.json5 -d <ROS_DOMAIN_ID>
 // Use a domain other than the Isaac sim's (100), so robot and sim never mix.

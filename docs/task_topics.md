@@ -8,6 +8,17 @@ runs a test planner on the Jetson that understands only `go to X Y`.
 All three topics are `std_msgs/String` holding JSON, so they cross the Zenoh
 bridge without custom message packages.
 
+## The link
+
+The Jetson runs `scripts/zenoh_link.sh`: zenoh-bridge-ros2dds (1.10.2, in
+`~/.local/bin`) as a client that dials `SERVER:ZENOH_PORT` from `robot.env`
+(the lab server elgin, `100.110.199.98:7447`, over Tailscale). Only the topics
+in `config/zenoh_robot.json5` cross. The server needs no ROS: `robot_link` in
+the main repository listens on its Tailscale address and reads and writes the
+CDR payloads with rosbags. Check the link with
+`python scripts/robot_link_test.py` on the server: the dashboard then shows
+"Planner online (server link test)" and echoes commands back.
+
 ## /task/command (dashboard -> planner)
 
 ```json

@@ -1,5 +1,6 @@
 // zenoh-bridge-ros2dds on the Jetson. Only the topics listed here cross to the server.
-// The server address comes from SERVER in robot.env (see online.launch.py).
+// The server address comes from SERVER in robot.env (scripts/zenoh_link.sh).
+// The server side needs no ROS: it speaks Zenoh with CDR payloads (docs/task_topics.md).
 {
   mode: "client",
   plugins: {
@@ -13,11 +14,12 @@
           "/zed/zed_node/depth/depth_registered",
           "/zed/zed_node/depth/camera_info",
           "/go2_jetson/status",
+          "/task/command", "/task/cancel",
         ],
-        // server -> robot. Motion only as Nav2 goals or checked actions, never
-        // raw velocity or webrtc_req.
-        subscribers: ["/server/heartbeat", "/server/action"],
-        action_servers: ["/navigate_to_pose"],
+        // server -> robot. Planner status and targets only: never raw velocity,
+        // webrtc_req or a Nav2 action. The Jetson turns /task/goal into Nav2 goals itself.
+        subscribers: ["/server/heartbeat", "/task/status", "/task/goal", "/scene_graph/objects"],
+        action_servers: [],
         service_servers: [],
         service_clients: [],
         action_clients: [],
