@@ -15,8 +15,9 @@ from launch.actions import (DeclareLaunchArgument, EmitEvent, IncludeLaunchDescr
                             RegisterEventHandler)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from go2_jetson.dashboard_navigation import navigation_nodes
+from go2_jetson.robot_model import robot_description
 from go2_jetson.sensors import bag_recorder, zed_camera, zed_mount_tf
 from go2_jetson.slam import localization as slam_localization
 from go2_jetson.zed_mapping import map_source, zed_mapping
@@ -65,10 +66,14 @@ def camera(context):
 def generate_launch_description():
     share = Path(get_package_share_directory("go2_robot_sdk"))
     gate = Node(package="go2_jetson", executable="dashboard_gate", output="screen")
+    # Go2 camera video off while the ZED runs (GO2_VIDEO=on|off overrides): decoding it in the
+    # driver's single loop makes odometry arrive in bursts. See robot_model.go2_video.
+    video = PythonExpression(["__import__('go2_jetson.robot_model', fromlist=['go2_video']).go2_video('",
+                              LaunchConfiguration("zed"), "', '", os.environ.get("GO2_VIDEO", ""), "')"])
     driver = Node(
         package="go2_robot_sdk", executable="go2_driver_node", name="go2_driver_node",
         output="screen", parameters=[{"robot_ip": os.environ["ROBOT_IP"],
-                                     "conn_type": "webrtc", "enable_video": True,
+                                     "conn_type": "webrtc", "enable_video": video,
                                      "decode_lidar": True, "publish_raw_voxel": False}],
         remappings=[("cmd_vel_out", "/go2/control/cmd_vel"),
                     ("webrtc_req", "/go2/control/webrtc_req"),
@@ -90,7 +95,7 @@ def generate_launch_description():
                           condition=IfCondition(LaunchConfiguration("nav2"))),
         Node(package="robot_state_publisher", executable="robot_state_publisher",
              name="go2_robot_state_publisher", output="screen",
-             parameters=[{"robot_description": (share / "urdf" / "go2.urdf").read_text(),
+             parameters=[{"robot_description": robot_description((share / "urdf" / "go2.urdf").read_text()),
                           "use_sim_time": False}]),
         Node(package="pointcloud_to_laserscan", executable="pointcloud_to_laserscan_node",
              name="go2_pointcloud_to_laserscan", output="screen",
