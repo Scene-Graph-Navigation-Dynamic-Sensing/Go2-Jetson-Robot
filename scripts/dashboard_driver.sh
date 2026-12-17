@@ -52,6 +52,10 @@ fi
 [[ "$source_" == zed && ( "$slam" == true || -n "$map" ) ]] && zed=true
 export GO2_DASHBOARD_COMMANDS="${DASHBOARD_REPO:-$(dirname "$repo")/Go2-Control-Dashboard}/commands.py"
 [[ -f "$GO2_DASHBOARD_COMMANDS" ]] || { echo "Missing command catalog: $GO2_DASHBOARD_COMMANDS" >&2; exit 1; }
+# ros2 launch refuses an empty value (record:=), so pass the names only when set
+named=()
+[[ -n "$record" ]] && named+=(record:="$record")
+[[ -n "$map" ]] && named+=(map:="$map")
 mkdir -p "$HOME/.local/state/go2"
 exec flock --nonblock --no-fork "$HOME/.local/state/go2/dashboard-driver.lock" \
-  ros2 launch go2_jetson dashboard_driver.launch.py slam:="$slam" nav2:="$nav" zed:="$zed" record:="$record" map:="$map"
+  ros2 launch go2_jetson dashboard_driver.launch.py slam:="$slam" nav2:="$nav" zed:="$zed" "${named[@]}"
