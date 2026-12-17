@@ -41,6 +41,11 @@ deletes runs and maps, edits `ZED_MOUNT` in `robot.env`, and shows topic rates
 and Jetson load. `dashboard_driver.sh` takes named arguments
 (`slam= nav2= zed= record= map=`) and still accepts the older positional form.
 
+**Ask the robot** (the command box) publishes the text on `/task/command` and
+shows what the planner reports on `/task/status`; see
+[docs/task_topics.md](docs/task_topics.md). Until the server planner exists,
+`scripts/task_stub.sh` runs a test planner that understands `go to X Y`.
+
 The full-stack setup below is for subsequent milestones.
 
 ## What runs on the Jetson
