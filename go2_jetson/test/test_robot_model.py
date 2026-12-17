@@ -37,3 +37,11 @@ def test_go2_video_follows_zed_unless_set():
     assert go2_video("true", "on") is True
     assert go2_video("false", "off") is False
     assert go2_video("true", "auto") is False
+
+
+def test_nav2_params_follow_map_source():
+    from go2_jetson.dashboard_navigation import nav2_params_file
+    assert nav2_params_file("zed", "jazzy") == "nav2_zed.yaml"
+    assert nav2_params_file("", "jazzy") == "nav2_zed.yaml"
+    assert nav2_params_file("lidar", "jazzy") == "nav2_params_jazzy.yaml"
+    assert nav2_params_file("zed", "humble") == "nav2_params.yaml"

@@ -65,7 +65,7 @@ class GridTests(unittest.TestCase):
         free = ray_samples(np.array([0.05, 0.05]), hit, 0.1, True)
         for _ in range(3):
             g.update(free, hit)
-        occ = g.occupancy()
+        occ = g.occupancy(0)
         r = int((0.05 - g.origin[1]) / 0.1)
         c0, c_hit = int((0.05 - g.origin[0]) / 0.1), int((1.05 - g.origin[0]) / 0.1)
         self.assertTrue((occ[r, c0:c_hit] == 0).all())
@@ -77,8 +77,20 @@ class GridTests(unittest.TestCase):
         g.update(np.zeros((0, 2)), np.array([[0.05, 0.05]] * 1))
         g.update(np.zeros((0, 2)), np.array([[0.05, 0.05]]))
         g.update(np.zeros((0, 2)), np.array([[-9.0, 7.0]]))
-        occ, (x0, y0) = g.occupancy(), g.origin
+        occ, (x0, y0) = g.occupancy(0), g.origin
         self.assertEqual(occ[int((0.05 - y0) / 0.1), int((0.05 - x0) / 0.1)], 100)
+
+    def test_lone_specks_are_unknown_walls_stay(self):
+        g = Grid(0.1)
+        speck = np.array([[0.05, 0.05]])
+        wall = np.array([[2.05, y + 0.05] for y in np.arange(0, 0.5, 0.1)])
+        for _ in range(3):
+            g.update(np.zeros((0, 2)), np.vstack([speck, wall]))
+        occ = g.occupancy()
+        cell = lambda x, y: occ[int((y - g.origin[1]) / 0.1), int((x - g.origin[0]) / 0.1)]  # noqa: E731
+        self.assertEqual(cell(0.05, 0.05), -1)
+        self.assertTrue(all(cell(2.05, y) == 100 for y in (0.05, 0.25, 0.45)))
+        self.assertEqual(g.occupancy(0)[int((0.05 - g.origin[1]) / 0.1), int((0.05 - g.origin[0]) / 0.1)], 100)
 
     def test_depth_points_and_height_bands(self):
         depth = np.full((4, 4), 2.0, np.float32)
@@ -105,7 +117,7 @@ class GridTests(unittest.TestCase):
         self.assertEqual(int(free.sum()), 5)
         g = Grid(0.1)
         g.load(free, occupied, res, origin)
-        self.assertEqual(g.occupancy()[1, 0], 100)
+        self.assertEqual(g.occupancy(0)[1, 0], 100)
 
 
 class TrackingParamsTests(unittest.TestCase):

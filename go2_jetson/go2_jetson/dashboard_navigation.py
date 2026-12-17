@@ -4,9 +4,17 @@ import os
 from launch_ros.actions import Node
 
 
+def nav2_params_file(map_source, distro):
+    """ZED map: nav2_zed.yaml (ZED point cloud + lidar, NavFn over unknown space for exploring).
+    Lidar map: the slam_toolbox-era files."""
+    if map_source.strip().lower() != "lidar" and distro == "jazzy":
+        return "nav2_zed.yaml"
+    return "nav2_params_jazzy.yaml" if distro == "jazzy" else "nav2_params.yaml"
+
+
 def navigation_nodes(share, condition=None):
-    params = os.path.join(share, "config", "nav2_params_jazzy.yaml" if
-                          os.environ.get("ROS_DISTRO") == "jazzy" else "nav2_params.yaml")
+    params = os.path.join(share, "config", nav2_params_file(os.environ.get("MAP_SOURCE", "zed"),
+                                                            os.environ.get("ROS_DISTRO", "")))
     servers = [
         ("nav2_controller", "controller_server", [("cmd_vel", "/go2/navigation/raw")]),
         ("nav2_planner", "planner_server", []),

@@ -77,11 +77,23 @@ class Grid:
         flat[free] = np.maximum(flat[free] + MISS, LO_MIN)
         flat[hits] = np.minimum(flat[hits] + HIT, LO_MAX)
 
-    def occupancy(self):
-        """int8 values: 100 occupied, 0 free, -1 unknown."""
+    def occupancy(self, min_neighbours=1):
+        """int8 values: 100 occupied, 0 free, -1 unknown.
+
+        An occupied cell with fewer than min_neighbours occupied cells around it (8-neighbourhood)
+        is a speck of depth noise: it is published as unknown, so Nav2 and the explorer do not
+        treat it as a wall. Real obstacles cover several cells at 5 cm.
+        """
         out = np.full(self.lo.shape, -1, np.int8)
-        out[self.lo > OCCUPIED] = 100
+        occ = self.lo > OCCUPIED
+        if min_neighbours > 0 and occ.any():
+            padded = np.pad(occ, 1).astype(np.int8)
+            h, w = occ.shape
+            around = sum(padded[1 + dy:1 + dy + h, 1 + dx:1 + dx + w]
+                         for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx)
+            occ &= around >= min_neighbours
         out[self.lo < FREE] = 0
+        out[occ] = 100
         return out
 
     def load(self, free, occupied, res, origin):
@@ -151,7 +163,9 @@ class DepthGrid(Node):
         self.stride = int(p("stride", 6))
         self.max_range = float(p("max_range", 4.0))
         self.floor_tol = float(p("floor_tol", 0.08))
-        self.obstacle_min = float(p("obstacle_min", 0.12))
+        # 0.15 m like Nav2's costmaps (nav2_zed.yaml): the floor, rugs and cables stay free.
+        self.obstacle_min = float(p("obstacle_min", 0.15))
+        self.min_neighbours = int(p("min_neighbours", 1))
         self.obstacle_max = float(p("obstacle_max", 1.0))
         initial = str(p("initial_map", ""))
         if initial:
@@ -203,7 +217,7 @@ class DepthGrid(Node):
         msg.info.height, msg.info.width = self.grid.lo.shape
         msg.info.origin.position.x, msg.info.origin.position.y = self.grid.origin
         msg.info.origin.orientation.w = 1.0
-        msg.data = self.grid.occupancy().reshape(-1).tolist()
+        msg.data = self.grid.occupancy(self.min_neighbours).reshape(-1).tolist()
         self.pub.publish(msg)
 
 

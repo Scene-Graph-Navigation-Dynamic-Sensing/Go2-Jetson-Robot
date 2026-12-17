@@ -16,3 +16,7 @@
       depth_mode: 'NEURAL'
       min_depth: 0.3
       max_depth: 10.0
+      # Nav2's costmaps read the point cloud (nav2_zed.yaml): half resolution at 5 Hz
+      # keeps the voxel layer light on the Orin.
+      point_cloud_freq: 5.0
+      point_cloud_res: 'REDUCED'
