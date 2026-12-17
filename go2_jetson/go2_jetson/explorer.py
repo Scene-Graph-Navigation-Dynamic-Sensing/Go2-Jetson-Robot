@@ -45,7 +45,7 @@ def robot_params(**overrides) -> ExploreParams:
     """The sim's planner settings for the real Go2: a wider body margin than in the sim (the
     depth map is coarser and the body sways), only the frontier phase (no "seen close" data
     from /map), and the gate's speeds for the tour order."""
-    p = ExploreParams(hard_radius=0.3, soft_radius=0.5, min_gain=40, fov_deg=100.0, max_range=3.5,
+    p = ExploreParams(hard_radius=0.3, soft_radius=0.5, min_gain=150, fov_deg=100.0, max_range=3.5,
                       speed=0.2, turn_rate=0.5, quality=False)
     for k, v in overrides.items():
         setattr(p, k, v)
@@ -58,7 +58,8 @@ class Exploration:
     "look", "view" or "home"."""
 
     def __init__(self, params: ExploreParams | None = None, max_minutes: float = 15.0,
-                 max_failures: int = 4, return_home: bool = True, clock=time.monotonic):
+                 max_failures: int = 4, return_home: bool = True, clock=time.monotonic,
+                 settle_s: float = 2.5, revisit_m: float = 0.6, revisit_deg: float = 60.0):
         self.params = params or robot_params()
         self.max_s, self.max_failures, self.return_home = max_minutes * 60.0, max_failures, return_home
         self.clock = clock
@@ -71,6 +72,13 @@ class Exploration:
         self.frontiers = 0
         self.known_m2 = 0.0
         self.final_look_done = False
+        # after each goal, wait for the depth map to take in the new view (it needs a few
+        # frames at 2 Hz before unknown turns free); else the same frontier comes back
+        self.settle_s, self.hold_until = settle_s, 0.0
+        # views already taken: a new viewpoint near one of these, facing the same way, would
+        # show nothing new (the frontier there is one the camera cannot fill), so skip it
+        self.revisit_m, self.revisit_rad = revisit_m, math.radians(revisit_deg)
+        self.viewed = []
 
     # -- commands -------------------------------------------------------------------
 
@@ -82,6 +90,7 @@ class Exploration:
         self.home = tuple(pose)
         self.started = self.clock()
         self.params.skip_xy = []
+        self.viewed, self.hold_until = [], 0.0
         self.done_goals = self.failed_goals = self.failures_in_row = 0
         self.final_look_done = False
         self.looks = [_wrap(pose[2] + k * 2 * math.pi / 3) for k in (1, 2, 3)]
@@ -114,7 +123,15 @@ class Exploration:
         if grid is None:
             self.message = "Waiting for the map."
             return None
-        plan = plan_next(grid, (pose[0], pose[1], pose[2]), self.params)
+        if self.clock() < self.hold_until:
+            return None
+        plan = None
+        for _ in range(6):
+            plan = plan_next(grid, (pose[0], pose[1], pose[2]), self.params)
+            if plan is None or not self._seen_before(plan.goal.xy, plan.goal.yaw):
+                break
+            self.params.skip_xy.append(tuple(plan.goal.xy))
+            plan = None
         if plan is None:
             if not self.final_look_done:
                 # one more look around before calling it done: the map may have grown behind
@@ -125,17 +142,28 @@ class Exploration:
                 return self.goal
             return self._finish("Room explored: no frontier with enough new area is left.")
         self.frontiers = plan.n_clusters
-        self.final_look_done = False
+        # the last look around happens once per run: repeating it after every new viewpoint
+        # turned the robot in circles on the spot (frontiers the camera never fills)
         vp = plan.goal
         self.goal = (vp.xy[0], vp.xy[1], vp.yaw, "view")
         self.message = (f"Walking to viewpoint {self.done_goals + 1} at {vp.xy[0]:.2f}, {vp.xy[1]:.2f} "
                         f"({plan.n_clusters} frontier groups left).")
         return self.goal
 
+    def _seen_before(self, xy, yaw) -> bool:
+        for vx, vy, vyaw in self.viewed:
+            if (math.hypot(xy[0] - vx, xy[1] - vy) < self.revisit_m
+                    and abs(_wrap(yaw - vyaw)) < self.revisit_rad):
+                return True
+        return False
+
     def goal_finished(self, succeeded: bool):
         goal, self.goal = self.goal, None
         if goal is None:
             return
+        self.hold_until = self.clock() + self.settle_s
+        if succeeded and goal[3] == "view":
+            self.viewed.append((goal[0], goal[1], goal[2]))
         kind = goal[3]
         if kind == "home":
             self.state = "done"

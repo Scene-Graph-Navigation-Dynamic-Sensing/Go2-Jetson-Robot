@@ -41,7 +41,7 @@ def test_grid_from_map_lines_up():
 
 def test_looks_then_viewpoint_into_unknown_then_home():
     clock = Clock()
-    ex = Exploration(robot_params(), clock=clock)
+    ex = Exploration(robot_params(), clock=clock, settle_s=0)
     ex.start((1.0, 2.0, 0.0))
     grid = grid_from_map(*room_map())
     kinds = []
@@ -68,7 +68,7 @@ def test_looks_then_viewpoint_into_unknown_then_home():
 
 def test_failed_viewpoints_are_skipped_and_failures_end_it():
     clock = Clock()
-    ex = Exploration(robot_params(), max_failures=2, clock=clock)
+    ex = Exploration(robot_params(), max_failures=2, clock=clock, settle_s=0)
     ex.start((1.0, 2.0, 0.0))
     ex.looks = []
     grid = grid_from_map(*room_map())
@@ -162,3 +162,40 @@ def test_node_creates_without_reserved_names():
     from go2_jetson import explorer
     src = inspect.getsource(explorer.main)
     assert "self.handle" not in src
+
+
+def test_no_second_look_from_the_same_spot():
+    """A frontier the camera cannot fill must not pull the robot back to look again."""
+    t = [0.0]
+    ex = Exploration(params=robot_params(), clock=lambda: t[0])
+    ex.start((0.0, 0.0, 0.0))
+    ex.looks = []
+    ex.viewed = [(1.0, 0.0, 0.0)]
+    assert ex._seen_before((1.2, 0.1), 0.3)
+    assert not ex._seen_before((1.2, 0.1), 2.0)        # other direction
+    assert not ex._seen_before((2.0, 0.0), 0.0)        # other place
+
+
+def test_waits_for_the_map_after_each_goal():
+    t = [0.0]
+    ex = Exploration(params=robot_params(), clock=lambda: t[0])
+    ex.start((0.0, 0.0, 0.0))
+    g = ex.next_goal(None, (0.0, 0.0, 0.0))
+    ex.goal_finished(True)
+    assert g[3] == "look" and ex.hold_until == 2.5 and ex.viewed == []   # looks are not "views"
+
+
+def test_last_look_around_happens_once():
+    t = [0.0]
+    ex = Exploration(params=robot_params(), clock=lambda: t[0], settle_s=0)
+    ex.start((0.0, 0.0, 0.0))
+    ex.looks = []
+    ex.final_look_done = True
+    from go2_jetson import explorer as e
+    orig = e.plan_next, e.coverage
+    e.plan_next, e.coverage = (lambda *a, **k: None), (lambda g: {"known_m2": 1.0})
+    try:
+        g = ex.next_goal(object(), (0.0, 0.0, 0.0))
+    finally:
+        e.plan_next, e.coverage = orig
+    assert g[3] == "home"
