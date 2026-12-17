@@ -114,9 +114,10 @@ refused. Raw velocity and `webrtc_req` do not cross the link at all.
 
 - **Jazzy (JetPack 7):** `go2_ros2_sdk` is only tested on Ubuntu 22.04. Its build or
   `twist_mux` may need changes on Jazzy.
-- **ZED topics:** names follow zed-ros2-wrapper `master`
-  (`/zed/zed_node/rgb/image_rect_color` and so on). Check them with `ros2 topic list`
-  and fix `record_topics.txt` and the Zenoh configs if they differ.
+- **ZED topics:** checked on the Jetson with the wrapper built from `master` on
+  2026-12-17: colour is `/zed/zed_node/rgb/color/rect/image` (and `/compressed`),
+  depth is `/zed/zed_node/depth/depth_registered`. A newer wrapper may rename them
+  again: compare `ros2 topic list` with `record_topics.txt` and the Zenoh configs.
 - **Camera mount:** `ZED_MOUNT` defaults to placeholder values.
 - **Speeds:** Nav2 tops out at 0.4 m/s and 0.8 rad/s because of the enclosure.
 

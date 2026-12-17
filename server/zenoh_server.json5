@@ -10,8 +10,8 @@
         publishers: ["/server/heartbeat", "/server/action"],
         subscribers: [
           "/tf", "/tf_static", "/odom", "/map", "/scan",
-          "/zed/zed_node/rgb/image_rect_color/compressed",
-          "/zed/zed_node/rgb/camera_info",
+          "/zed/zed_node/rgb/color/rect/image/compressed",
+          "/zed/zed_node/rgb/color/rect/camera_info",
           "/zed/zed_node/depth/depth_registered",
           "/zed/zed_node/depth/camera_info",
           "/go2_jetson/status",

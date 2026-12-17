@@ -8,8 +8,8 @@
 /scan
 /point_cloud2
 /map
-/zed/zed_node/rgb/image_rect_color/compressed
-/zed/zed_node/rgb/camera_info
+/zed/zed_node/rgb/color/rect/image/compressed
+/zed/zed_node/rgb/color/rect/camera_info
 /zed/zed_node/depth/depth_registered
 /zed/zed_node/depth/camera_info
 /zed/zed_node/odom
