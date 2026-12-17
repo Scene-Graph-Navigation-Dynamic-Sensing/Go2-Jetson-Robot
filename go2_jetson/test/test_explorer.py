@@ -1,0 +1,152 @@
+import math
+import os
+
+import numpy as np
+
+from go2_jetson.explorer import Exploration, grid_from_map, robot_params
+
+
+def room_map(known_to_x=2.0, res=0.05, size=6.0):
+    """A 4 x 4 m room (walls at 0 and 4 m) inside a 6 m grid starting at -1 m. Cells with
+    x < known_to_x are known, the rest unknown."""
+    n = int(size / res)
+    xs = -1.0 + (np.arange(n) + 0.5) * res
+    X, Y = np.meshgrid(xs, xs)
+    occ = np.full((n, n), -1, np.int16)
+    inside = (X > 0) & (X < 4) & (Y > 0) & (Y < 4)
+    wall = ((np.abs(X) < 0.05) | (np.abs(X - 4) < 0.05) | (np.abs(Y) < 0.05) | (np.abs(Y - 4) < 0.05)) & \
+        (X > -0.05) & (X < 4.05) & (Y > -0.05) & (Y < 4.05)
+    occ[inside] = 0
+    occ[wall] = 100
+    occ[X >= known_to_x] = -1
+    return occ.reshape(-1).tolist(), n, n, res, (-1.0, -1.0)
+
+
+class Clock:
+    t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_grid_from_map_lines_up():
+    data, w, h, res, origin = room_map()
+    g = grid_from_map(data, w, h, res, origin)
+    s = g.state()
+    ix, iy = g.to_cell([(1.0, 1.0)])[0]
+    assert s[iy, ix] == 0                      # FREE
+    ix, iy = g.to_cell([(3.0, 1.0)])[0]
+    assert s[iy, ix] == -1                     # UNKNOWN
+
+
+def test_looks_then_viewpoint_into_unknown_then_home():
+    clock = Clock()
+    ex = Exploration(robot_params(), clock=clock)
+    ex.start((1.0, 2.0, 0.0))
+    grid = grid_from_map(*room_map())
+    kinds = []
+    for _ in range(3):
+        g = ex.next_goal(grid, (1.0, 2.0, 0.0))
+        kinds.append(g[3])
+        ex.goal_finished(True)
+    assert kinds == ["look"] * 3
+    g = ex.next_goal(grid, (1.0, 2.0, 0.0))
+    assert g[3] == "view" and abs(g[2]) < math.radians(60)   # faces the unknown half (+x)
+    ex.goal_finished(True)
+    # the whole room known: one last look, then home
+    full = grid_from_map(*room_map(known_to_x=99))
+    kinds = []
+    for _ in range(4):
+        g = ex.next_goal(full, (2.0, 2.0, 0.0))
+        if g is None:
+            break
+        kinds.append(g[3])
+        ex.goal_finished(True)
+    assert kinds == ["look", "look", "home"]
+    assert ex.state == "done" and ex.done_goals == 1
+
+
+def test_failed_viewpoints_are_skipped_and_failures_end_it():
+    clock = Clock()
+    ex = Exploration(robot_params(), max_failures=2, clock=clock)
+    ex.start((1.0, 2.0, 0.0))
+    ex.looks = []
+    grid = grid_from_map(*room_map())
+    first = ex.next_goal(grid, (1.0, 2.0, 0.0))
+    assert first[3] == "view"
+    ex.goal_finished(False)
+    assert ex.params.skip_xy == [(first[0], first[1])]
+    second = ex.next_goal(grid, (1.0, 2.0, 0.0))
+    # either another viewpoint away from the failed one, or a last look around
+    assert second[3] == "look" or math.hypot(first[0] - second[0], first[1] - second[1]) >= 0.4
+    ex.goal_finished(False)
+    home = ex.next_goal(grid, (1.0, 2.0, 0.0))
+    assert home[3] == "home" and ex.state == "returning"
+    ex.goal_finished(False)
+    assert ex.state == "done"
+
+
+def test_time_limit_and_stop():
+    clock = Clock()
+    ex = Exploration(robot_params(), max_minutes=1, return_home=False, clock=clock)
+    ex.start((1.0, 2.0, 0.0))
+    ex.looks = []
+    clock.t = 61
+    assert ex.next_goal(grid_from_map(*room_map()), (1.0, 2.0, 0.0)) is None
+    assert ex.state == "done" and "Time limit" in ex.message
+    ex2 = Exploration(robot_params(), clock=clock)
+    ex2.start((0, 0, 0))
+    ex2.stop()
+    assert ex2.state == "stopped" and ex2.next_goal(None, (0, 0, 0)) is None
+
+
+def test_no_position_fails_cleanly():
+    ex = Exploration(robot_params())
+    ex.start(None)
+    assert ex.state == "failed"
+
+
+def test_saved_run_2_map_if_present():
+    """On the Jetson: the real run_2 map gives a plan or a clean 'done', without errors."""
+    path = os.path.expanduser("~/go2_maps/run_2.yaml")
+    if not os.path.exists(path):
+        return
+    from go2_jetson.depth_grid import read_map_yaml
+    free, occupied, res, origin = read_map_yaml(path)
+    occ = np.full(free.shape, -1, np.int16)
+    occ[free] = 0
+    occ[occupied] = 100
+    grid = grid_from_map(occ.reshape(-1).tolist(), free.shape[1], free.shape[0], res, origin)
+    s = grid.state()
+    iy, ix = np.argwhere(s == 0)[len(np.argwhere(s == 0)) // 2]
+    x, y = grid.to_xy([(ix, iy)])[0]
+    ex = Exploration(robot_params())
+    ex.start((x, y, 0.0))
+    ex.looks = []
+    g = ex.next_goal(grid, (x, y, 0.0))
+    assert g is None or g[3] in ("view", "look", "home")
+
+
+def test_half_known_real_map_gives_viewpoint_if_present():
+    """On the Jetson: run_2's map with its right half forgotten must give a viewpoint."""
+    path = os.path.expanduser("~/go2_maps/run_2.yaml")
+    if not os.path.exists(path):
+        return
+    from go2_jetson.depth_grid import read_map_yaml
+    from go2_jetson.frontier import traversability
+    free, occupied, res, origin = read_map_yaml(path)
+    occ = np.full(free.shape, -1, np.int16)
+    occ[free] = 0
+    occ[occupied] = 100
+    grid = grid_from_map(occ.reshape(-1).tolist(), free.shape[1], free.shape[0], res, origin)
+    trav = np.argwhere(traversability(grid.state(), res, 0.3, 0.5).traversable)
+    mid_x = np.median(trav[:, 1])
+    start = trav[np.argmin(np.abs(trav[:, 1] - (mid_x - 10)) + np.abs(trav[:, 0] - np.median(trav[:, 0])))]
+    occ[:, int(mid_x):] = -1
+    grid = grid_from_map(occ.reshape(-1).tolist(), free.shape[1], free.shape[0], res, origin)
+    x, y = grid.to_xy([(start[1], start[0])])[0]
+    ex = Exploration(robot_params())
+    ex.start((x, y, 0.0))
+    ex.looks = []
+    g = ex.next_goal(grid, (x, y, 0.0))
+    assert g is not None and g[3] == "view", ex.message

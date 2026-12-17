@@ -19,5 +19,6 @@ setup(
                                        "task_stub = go2_jetson.task_stub:main",
                                        "task_goals = go2_jetson.task_goals:main",
                                        "zed_localization = go2_jetson.zed_localization:main",
-                                       "depth_grid = go2_jetson.depth_grid:main"]},
+                                       "depth_grid = go2_jetson.depth_grid:main",
+                                       "explorer = go2_jetson.explorer:main"]},
 )
