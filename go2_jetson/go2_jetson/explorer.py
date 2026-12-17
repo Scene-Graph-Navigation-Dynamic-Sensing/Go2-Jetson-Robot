@@ -13,8 +13,14 @@ navigation/exploration.py) and sends it to Nav2. It plans again after every goal
           close by (the sim's "quality" phase), for a better scene graph
   bound:  only the area within `radius_m` of the start counts, so a door or a gap in a
           wall does not send it through the whole building
-  done:   nothing left to see, the time limit is reached, or too many goals in a row
-          failed; then it walks back to where it started
+  done:   nothing left to see, 85% of the walls and furniture seen close, the time limit
+          is reached, or too many goals in a row failed; then it walks back to the start
+
+From the sim (Notes: "Real Go2 exploration vs sim - gaps"): before a goal, a robot closer
+than 0.25 m to an obstacle first steps straight out (Nav2 cannot plan from there; the Go2
+walks sideways, so no turn is needed); a goal with less than 0.25 m progress in 40 s is
+canceled; a viewpoint counts only when the robot ends within 0.5 m of it; frontier and
+closer-look goals have their own time limits. Each round is logged as a JSON line.
 
 Control: std_msgs/String on /go2_jetson/explore, "start" or "stop".
 Status:  std_msgs/String JSON on /go2_jetson/exploration (latched), for the dashboard and
@@ -25,11 +31,13 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 
 import numpy as np
+from scipy import ndimage
 
-from go2_jetson.frontier import (OCCUPIED, ExplorationGrid, ExploreParams, coverage, plan_next,
+from go2_jetson.frontier import (FREE as FREE_STATE, OCCUPIED, ExplorationGrid, ExploreParams, coverage, plan_next,
                                  visible_cells)
 
 OCCUPIED_MIN = 65          # OccupancyGrid value from which a cell counts as occupied
@@ -66,7 +74,9 @@ class Exploration:
     def __init__(self, params: ExploreParams | None = None, max_minutes: float = 15.0,
                  max_failures: int = 4, return_home: bool = True, clock=time.monotonic,
                  settle_s: float = 2.5, revisit_m: float = 0.6, revisit_deg: float = 60.0,
-                 radius_m: float = 6.0, stall_m2: float = 0.5, stall_views: int = 3):
+                 radius_m: float = 6.0, stall_m2: float = 0.5, stall_views: int = 3,
+                 close_stop: float = 0.85, escape_below_m: float = 0.25, escape_to_m: float = 0.32,
+                 reach_m: float = 0.5):
         self.params = params or robot_params()
         self.max_s, self.max_failures, self.return_home = max_minutes * 60.0, max_failures, return_home
         self.clock = clock
@@ -96,6 +106,11 @@ class Exploration:
         self.low_gain_in_row, self.frontier_done = 0, False
         self.known_at_send, self.goal_phase = None, None
         self.phase = "frontier"
+        self.close_stop = close_stop          # share of surfaces seen close that ends it
+        self.seen_close = 0.0
+        self.escape_below, self.escape_to = escape_below_m, escape_to_m
+        self.reach_m = reach_m
+        self.escapes_in_row = 0
 
     # -- what the camera saw ----------------------------------------------------------
 
@@ -141,6 +156,49 @@ class Exploration:
                              grid.origin[1] + (ys + 0.5) * res - pose[1]) <= self.params.soft_radius
             lo[under] = -SURE
         return ExplorationGrid(origin=grid.origin, resolution=res, logodds=lo, close_seen=close)
+
+    def escape_target(self, grid: ExplorationGrid, pose):
+        """Nearest point with escape_to clearance when the robot stands closer than
+        escape_below to an obstacle in the map (sim_explore.py escape()); else None."""
+        st = grid.state()
+        free = st != OCCUPIED
+        res = grid.resolution
+        c = grid.to_cell((pose[0], pose[1]))[0]
+        if not grid.inside(c)[0]:
+            return None
+        clear = ndimage.distance_transform_edt(free) * res
+        if clear[c[1], c[0]] >= self.escape_below:
+            return None
+        ok = (clear >= self.escape_to) & (st == FREE_STATE)
+        ys, xs = np.nonzero(ok)
+        if len(xs) == 0:
+            return None
+        d = np.hypot(xs - c[0], ys - c[1])
+        k = int(np.argmin(d))
+        if d[k] * res > 1.0:          # nothing near: leave it to Nav2
+            return None
+        x, y = grid.to_xy([(xs[k], ys[k])])[0]
+        return float(x), float(y)
+
+    def _seen_close_share(self, prepared: ExplorationGrid, original: ExplorationGrid) -> float:
+        """Share of the occupied cells next to free floor (within the area) seen close."""
+        st = original.state()
+        surf = (st == OCCUPIED) & ndimage.binary_dilation(st == FREE_STATE, structure=np.ones((3, 3), bool))
+        if self.home is not None and self.radius_m > 0:
+            h, w = st.shape
+            ys, xs = np.mgrid[0:h, 0:w]
+            surf &= np.hypot(original.origin[0] + (xs + 0.5) * original.resolution - self.home[0],
+                             original.origin[1] + (ys + 0.5) * original.resolution - self.home[1]) <= self.radius_m
+        n = int(surf.sum())
+        return float((surf & prepared.close_seen).sum() / n) if n else 0.0
+
+    def timeout_s(self, goal) -> float:
+        """Frontier goals may be far; closer looks that take long are tight spots (sim: 240/90)."""
+        if goal is None:
+            return 90.0
+        if goal[3] == "view":
+            return 180.0 if self.goal_phase == "frontier" else 90.0
+        return {"look": 45.0, "escape": 10.0, "home": 240.0}.get(goal[3], 90.0)
 
     # -- commands -------------------------------------------------------------------
 
@@ -201,7 +259,17 @@ class Exploration:
         params = self.params
         if self.frontier_done:   # no frontier phase: only closer looks are left
             params = ExploreParams(**{**self.params.__dict__, "min_gain": 10 ** 9})
+        target = self.escape_target(grid, pose) if self.escapes_in_row < 2 else None
+        if target is not None:
+            self.escapes_in_row += 1
+            self.goal = (target[0], target[1], pose[2], "escape")
+            self.message = "Too close to an obstacle: stepping out first."
+            return self.goal
+        original = grid
         grid = self._prepared(grid, pose)
+        self.seen_close = self._seen_close_share(grid, original)
+        if self.frontier_done and self.seen_close >= self.close_stop:
+            return self._finish(f"Room explored; {self.seen_close:.0%} of the surfaces seen close.")
         plan = None
         for _ in range(6):
             plan = plan_next(grid, (pose[0], pose[1], pose[2]), params)
@@ -218,6 +286,7 @@ class Exploration:
                 self.message = "No frontier left; a last look around."
                 return self.goal
             return self._finish("Room explored and every surface seen close.")
+        self.escapes_in_row = 0
         self.frontiers = plan.n_clusters if plan.phase == "frontier" else 0
         self.phase, self.goal_phase, self.known_at_send = plan.phase, plan.phase, self.known_m2
         # the last look around happens once per run: repeating it after every new viewpoint
@@ -239,10 +308,15 @@ class Exploration:
                 return True
         return False
 
-    def goal_finished(self, succeeded: bool):
+    def goal_finished(self, succeeded: bool, pose=None):
         goal, self.goal = self.goal, None
         if goal is None:
             return
+        if goal[3] == "escape":       # not a viewpoint: neither a success nor a failure
+            return
+        if succeeded and goal[3] == "view" and pose is not None and \
+                math.hypot(pose[0] - goal[0], pose[1] - goal[1]) > self.reach_m:
+            succeeded = False         # Nav2 said done, but the robot is not there (sim reach check)
         self.hold_until = self.clock() + self.settle_s
         if succeeded and goal[3] == "view":
             self.viewed.append((goal[0], goal[1], goal[2]))
@@ -279,6 +353,7 @@ class Exploration:
         return {"state": self.state, "message": self.message, "viewpoints": self.done_goals,
                 "failed": self.failed_goals, "frontiers": self.frontiers,
                 "known_m2": round(self.known_m2, 1), "elapsed_s": round(elapsed), "phase": self.phase,
+                "seen_close": round(self.seen_close, 2),
                 "goal": None if self.goal is None else [round(self.goal[0], 2), round(self.goal[1], 2),
                                                         round(self.goal[2], 2), self.goal[3]]}
 
@@ -307,7 +382,11 @@ def main():
         def __init__(self):
             super().__init__("explorer")
             p = lambda name, value: self.declare_parameter(name, value).value  # noqa: E731
-            self.goal_timeout = float(p("goal_timeout_s", 90.0))
+            self.stuck_s, self.stuck_m = float(p("stuck_s", 40.0)), float(p("stuck_m", 0.25))
+            self.escape_speed = float(p("escape_speed", 0.2))   # the Go2 ignores much less
+            log_dir = os.path.expanduser(str(p("log_dir", "~/go2_runs/explore_logs")))
+            self.log_dir = log_dir
+            self.log_file = None
             self.ex = Exploration(robot_params(hard_radius=float(p("hard_radius", 0.3)),
                                                soft_radius=float(p("soft_radius", 0.5)),
                                                min_gain=int(p("min_gain", 150)),
@@ -328,6 +407,13 @@ def main():
             self.tf_listener = TransformListener(self.tf, self)
             self.nav = ActionClient(self, NavigateToPose, "navigate_to_pose")
             self.map_msg, self.goal_handle, self.goal_sent_at, self.busy = None, None, 0.0, False
+            from geometry_msgs.msg import Twist
+            self._Twist = Twist
+            # stepping out drives straight, like a Nav2 velocity (through the dashboard gate)
+            self.drive_pub = self.create_publisher(Twist, "/go2/input/navigation", 1)
+            self.escape = None            # (x, y, until) while stepping out
+            self.progress = None          # (time, x, y, yaw) of the last progress
+            self.create_timer(0.1, self.drive_escape)
             self.create_timer(1.0, self.step)
             self.publish()
 
@@ -362,6 +448,7 @@ def main():
                     self.cancel()
                     self.ex.start(self.pose())
                     self.get_logger().info(self.ex.message)
+                    self.open_log()
             elif cmd == "stop":
                 self.cancel()
                 self.ex.stop()
@@ -371,14 +458,78 @@ def main():
         def cancel(self):
             if self.goal_handle is not None:
                 self.goal_handle.cancel_goal_async()
-            self.goal_handle, self.busy = None, False
+            if self.escape is not None:
+                self.drive_pub.publish(self._Twist())
+            self.goal_handle, self.busy, self.escape = None, False, None
+
+        # -- logging: one JSON line per round, for the report and for checking runs --
+        def open_log(self):
+            try:
+                os.makedirs(self.log_dir, exist_ok=True)
+                name = time.strftime("%Y%m%d_%H%M%S") + ".jsonl"
+                self.log_file = open(os.path.join(self.log_dir, name), "a")
+            except OSError as e:
+                self.get_logger().warning(f"no exploration log: {e}")
+                self.log_file = None
+
+        def log_round(self, event, pose, **extra):
+            if self.log_file is None:
+                return
+            row = {"t": round(time.time(), 2), "event": event,
+                   "pose": None if pose is None else [round(v, 3) for v in pose], **self.ex.status(), **extra}
+            self.log_file.write(json.dumps(row) + "\n")
+            self.log_file.flush()
+
+        # -- stepping out of a tight spot (no Nav2: it cannot plan from there) --
+        def drive_escape(self):
+            if self.escape is None:
+                return
+            x, y, until = self.escape
+            pose = self.pose()
+            done = pose is None or time.monotonic() > until or math.hypot(x - pose[0], y - pose[1]) < 0.05
+            if done:
+                self.drive_pub.publish(self._Twist())
+                self.escape, self.busy = None, False
+                self.ex.goal_finished(pose is not None and math.hypot(x - pose[0], y - pose[1]) < 0.1, pose)
+                self.log_round("escaped", pose)
+                return
+            dx, dy = x - pose[0], y - pose[1]
+            c, s_ = math.cos(pose[2]), math.sin(pose[2])
+            bx, by = c * dx + s_ * dy, -s_ * dx + c * dy        # in the robot's frame
+            n = math.hypot(bx, by)
+            t = self._Twist()
+            t.linear.x, t.linear.y = self.escape_speed * bx / n, self.escape_speed * by / n
+            self.drive_pub.publish(t)
+
+        def stuck(self, pose) -> bool:
+            """No 0.25 m (or 30 degree) progress in 40 s on the current goal (sim f4e0503)."""
+            now = time.monotonic()
+            if pose is None:
+                return False
+            if self.progress is None:
+                self.progress = (now, *pose)
+                return False
+            t0, x0, y0, a0 = self.progress
+            if math.hypot(pose[0] - x0, pose[1] - y0) >= self.stuck_m or abs(_wrap(pose[2] - a0)) > 0.5:
+                self.progress = (now, *pose)
+                return False
+            return now - t0 > self.stuck_s
 
         def step(self):
-            if self.busy and self.goal_handle is not None and time.monotonic() - self.goal_sent_at > self.goal_timeout:
-                self.get_logger().warning("goal took too long; skipping it")
-                self.cancel()
-                self.ex.goal_finished(False)
-            grid, pose = (self.grid(), self.pose()) if self.ex.state == "exploring" else (None, None)
+            grid, pose = (self.grid(), self.pose()) if self.ex.state in ("exploring", "returning") else (None, None)
+            if self.busy and self.goal_handle is not None:
+                why = None
+                if time.monotonic() - self.goal_sent_at > self.ex.timeout_s(self.ex.goal):
+                    why = "goal took too long"
+                elif self.stuck(pose):
+                    why = "no progress for 40 s"
+                if why:
+                    self.get_logger().warning(f"{why}; skipping it")
+                    self.log_round("skipped", pose, why=why)
+                    self.cancel()
+                    self.ex.goal_finished(False, pose)
+            if self.ex.state != "exploring":
+                grid = None
             self.ex.observe(grid, pose)
             if not self.busy:
                 goal = self.ex.next_goal(grid, pose) if self.ex.state == "exploring" else None
@@ -390,6 +541,13 @@ def main():
 
         def send(self, goal):
             x, y, yaw, kind = goal
+            self.progress = None
+            self.log_round("goal", self.pose(), goal_phase=self.ex.goal_phase)
+            if kind == "escape":
+                self.busy, self.goal_sent_at = True, time.monotonic()
+                self.escape = (x, y, time.monotonic() + self.ex.timeout_s(goal))
+                self.get_logger().info(f"stepping out to {x:.2f}, {y:.2f}")
+                return
             stamped = PoseStamped()
             stamped.header.frame_id = "map"
             stamped.header.stamp = self.get_clock().now().to_msg()
@@ -416,7 +574,9 @@ def main():
                 return
             self.goal_handle, self.busy = None, False
             ok = future.result().status == GoalStatus.STATUS_SUCCEEDED
-            self.ex.goal_finished(ok)
+            pose = self.pose()
+            self.ex.goal_finished(ok, pose)
+            self.log_round("reached" if ok else "failed", pose)
             self.publish()
 
     rclpy.init()

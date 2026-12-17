@@ -199,7 +199,7 @@ def test_last_look_around_happens_once():
     orig = e.plan_next
     e.plan_next = lambda *a, **k: None
     try:
-        g = ex.next_goal(grid_from_map(*room_map(known_to_x=99)), (0.0, 0.0, 0.0))
+        g = ex.next_goal(grid_from_map(*room_map(known_to_x=99)), (2.0, 2.0, 0.0))   # mid-room
     finally:
         e.plan_next = orig
     assert g[3] == "home"
@@ -273,3 +273,27 @@ def test_open_map_ends_when_frontiers_add_nothing():
     assert phases.count("frontier") <= 3 + 6, phases
     assert ex.state in ("returning", "done"), phases
     print(len(phases), phases)
+
+
+def test_steps_out_when_too_close_to_a_wall_then_plans():
+    grid = grid_from_map(*room_map(known_to_x=99))
+    ex = Exploration(robot_params(), settle_s=0)
+    ex.start((1.0, 2.0, 0.0))
+    ex.looks = []
+    wall_x = None
+    st = grid.state()
+    # stand 0.1 m from the room's left wall (x = 0)
+    g = ex.next_goal(grid, (0.12, 2.0, 0.0))
+    assert g[3] == "escape" and g[0] > 0.12 + 0.1, g
+    ex.goal_finished(True, (g[0], g[1], 0.0))
+    g2 = ex.next_goal(grid, (g[0], g[1], 0.0))
+    assert g2 is not None and g2[3] != "escape"
+
+
+def test_a_view_ending_far_from_the_viewpoint_is_a_failure():
+    ex = Exploration(robot_params(), settle_s=0)
+    ex.start((1.0, 2.0, 0.0))
+    ex.state, ex.goal, ex.goal_phase = "exploring", (3.0, 2.0, 0.0, "view"), "frontier"
+    assert ex.timeout_s(ex.goal) == 180.0
+    ex.goal_finished(True, (2.0, 2.0, 0.0))
+    assert ex.failed_goals == 1 and ex.done_goals == 0
