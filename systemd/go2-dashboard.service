@@ -1,0 +1,15 @@
+[Unit]
+Description=Go2 dashboard (driver starts only on Connect)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Go2-Control-Dashboard
+ExecStart=%h/Go2-Jetson-Robot/scripts/start.sh dashboard
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=25
+KillMode=control-group
+
+[Install]
+WantedBy=default.target

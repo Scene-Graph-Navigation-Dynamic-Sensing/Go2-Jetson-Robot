@@ -6,3 +6,6 @@ log/
 runs/
 __pycache__/
 *.pyc
+robot.env
+.pytest_cache/
+*.egg-info/

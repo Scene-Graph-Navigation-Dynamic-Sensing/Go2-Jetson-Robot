@@ -14,5 +14,6 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    entry_points={"console_scripts": ["gate = go2_jetson.gate_node:main"]},
+    entry_points={"console_scripts": ["gate = go2_jetson.gate_node:main",
+                                       "dashboard_gate = go2_jetson.dashboard_gate:main"]},
 )

@@ -4,9 +4,29 @@ Code for the Jetson on our Unitree Go2 Air. The Jetson drives the robot, reads t
 ZED 2i camera, and links the robot to the lab server, which builds and updates the
 scene graph.
 
-**Status:** written before the robot was available. Nav2 and the safety gate were
-tested on a laptop with ROS 2 Humble; nothing has run on the Jetson, the Go2 or the
-ZED yet. Expect fixes on the first run.
+**Status:** the full dashboard setup builds on the Jetson under ROS 2 Jazzy.
+Control policy, simulated dashboard behavior, and the ROS gate have automated
+checks. Robot connectivity, sensor feeds and physical movement still need hardware
+validation. The full navigation/ZED/server stack below remains a prototype.
+
+## Dashboard first (current hardware milestone)
+
+Use [the dashboard setup guide](docs/dashboard_setup.md) for the Jazzy/Orin setup:
+
+```bash
+scripts/setup_dashboard.sh
+scripts/start.sh dashboard
+```
+
+This reuses `~/ros2_ws` and `~/go2/ros_venv`, builds only the small hardware
+overlay, and leaves the robot disconnected until Connect is pressed. Robot IP
+is entered at runtime and can change with the phone hotspot. ZED and the server link are not required; mapping and Nav2 are optional. The complete dashboard uses its original action catalog and enclosure guards.
+The shared gate enforces 0.2 m/s and 0.5 rad/s limits and explicit Resume.
+The mapping and Nav2 checkboxes start optional local ROS components through
+that same gate; autonomous movement still needs physical validation.
+Hardware movement remains to be validated with the real robot.
+
+The full-stack setup below is for subsequent milestones.
 
 ## What runs on the Jetson
 

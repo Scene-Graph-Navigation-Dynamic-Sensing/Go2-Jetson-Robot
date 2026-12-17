@@ -13,7 +13,7 @@ done
 [[ -n "$GO2_WS" && -f "$GO2_WS/install/setup.bash" ]] && source "$GO2_WS/install/setup.bash"
 if [[ -f "$ROBOT_WS/install/setup.bash" ]]; then
   source "$ROBOT_WS/install/setup.bash"
-else
+elif [[ "${1:-}" != "--dashboard-build" ]]; then
   echo "Workspace $ROBOT_WS is not built. Run ./setup.sh." >&2
   return 1
 fi

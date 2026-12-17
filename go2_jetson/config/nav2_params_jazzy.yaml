@@ -179,7 +179,7 @@ planner_server:
     - GridBased
     use_sim_time: false
     GridBased:
-      plugin: nav2_smac_planner/SmacPlannerHybrid
+      plugin: nav2_smac_planner::SmacPlannerHybrid
       tolerance: 3.0
       downsample_costmap: false
       downsampling_factor: 1

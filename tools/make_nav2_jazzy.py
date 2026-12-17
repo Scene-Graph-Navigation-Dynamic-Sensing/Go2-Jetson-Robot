@@ -53,6 +53,8 @@ def no_sim_time(node):
                 node[k] = False
             else:
                 no_sim_time(v)
+# Jazzy pluginlib uses the C++ class name for this planner.
+p(out, "planner_server")["GridBased"]["plugin"] = "nav2_smac_planner::SmacPlannerHybrid"
 no_sim_time(out)
 for section in out.values():
     if "ros__parameters" in section:
