@@ -1,4 +1,4 @@
-"""Robot driver, ZED 2i, camera mount TF and the safety gate.
+"""Robot driver, ZED camera, camera mount TF and the safety gate.
 
 ros2 launch go2_jetson robot.launch.py [slam:=mapping] [zed:=false]
 ROBOT_IP and the mount offsets come from robot.env (scripts/start.sh loads it).
@@ -38,7 +38,8 @@ def generate_launch_description():
             get_package_share_directory("zed_wrapper"), "launch", "zed_camera.launch.py")),
         condition=IfCondition(zed),
         launch_arguments={
-            "camera_model": "zed2i", "camera_name": "zed",
+            # Our unit reports itself as a ZED 2 (USB id 2b03:f780). Set ZED_MODEL in robot.env.
+            "camera_model": env("ZED_MODEL", "zed2"), "camera_name": "zed",
             # The Go2 driver owns odom -> base_link; the ZED must not publish TF too.
             "publish_tf": "false", "publish_map_tf": "false",
             "ros_params_override_path": os.path.join(share, "config", "zed_override.yaml"),

@@ -1,4 +1,4 @@
-# Settings on top of zed_wrapper's common and zed2i files.
+# Settings on top of zed_wrapper's common and camera model files (zed2).
 # Publishes 640x360 at 10 Hz: enough for the scene graph, light enough to record and
 # to send over Wi-Fi. TF publishing is switched off in robot.launch.py, because the
 # Go2 driver already publishes odom -> base_link.

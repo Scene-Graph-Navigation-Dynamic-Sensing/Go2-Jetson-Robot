@@ -11,6 +11,7 @@ for _d in jazzy humble; do
   [[ -f /opt/ros/$_d/setup.bash ]] && { source /opt/ros/$_d/setup.bash; break; }
 done
 [[ -n "$GO2_WS" && -f "$GO2_WS/install/setup.bash" ]] && source "$GO2_WS/install/setup.bash"
+[[ -n "$ZED_WS" && -f "$ZED_WS/install/setup.bash" ]] && source "$ZED_WS/install/setup.bash"
 if [[ -f "$ROBOT_WS/install/setup.bash" ]]; then
   source "$ROBOT_WS/install/setup.bash"
 elif [[ "${1:-}" != "--dashboard-build" ]]; then

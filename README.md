@@ -1,7 +1,7 @@
 # Go2 Jetson robot
 
 Code for the Jetson on our Unitree Go2 Air. The Jetson drives the robot, reads the
-ZED 2i camera, and links the robot to the lab server, which builds and updates the
+ZED 2 camera, and links the robot to the lab server, which builds and updates the
 scene graph.
 
 **Status:** the full dashboard setup builds on the Jetson under ROS 2 Jazzy.
@@ -31,7 +31,7 @@ The full-stack setup below is for subsequent milestones.
 ## What runs on the Jetson
 
 - `go2_ros2_sdk` driver, connected to the Go2 over WebRTC (Wi-Fi)
-- ZED 2i through `zed-ros2-wrapper`: colour and depth at 640x360, 10 Hz
+- ZED 2 through `zed-ros2-wrapper`: colour and depth at 640x360, 10 Hz
 - slam_toolbox: builds a map on the first run, localizes on it later
 - Nav2, so the robot avoids obstacles and stops if the server link drops
 - A safety gate: the only way the server can make the robot do anything besides
