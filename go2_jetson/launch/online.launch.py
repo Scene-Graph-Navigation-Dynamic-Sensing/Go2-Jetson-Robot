@@ -16,6 +16,8 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from go2_jetson.slam import localization as slam_localization
+
 
 def localization_and_link(context):
     share = get_package_share_directory("go2_jetson")
@@ -29,10 +31,7 @@ def localization_and_link(context):
     if not server:
         raise RuntimeError("SERVER is not set in robot.env.")
     return [
-        Node(package="slam_toolbox", executable="localization_slam_toolbox_node",
-             name="slam_toolbox", output="screen",
-             parameters=[os.path.join(share, "config", "slam_localization.yaml"),
-                         {"map_file_name": posegraph, "use_sim_time": False}]),
+        slam_localization(posegraph),
         ExecuteProcess(
             cmd=["zenoh-bridge-ros2dds", "-c", os.path.join(share, "config", "zenoh_robot.json5"),
                  "-e", f"tcp/{server}:{os.environ.get('ZENOH_PORT', '7447')}"],

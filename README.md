@@ -34,6 +34,13 @@ mount TF (`ZED_MOUNT`), and type a **Record** run name to write an MCAP bag of
 Recording stops on Disconnect. Convert a run for the scene graph pipeline with
 `scripts/prepare_go2_bag.py` in the main repository.
 
+**Use saved map** localizes on a map saved earlier (slam_toolbox localization,
+started through its own lifecycle launch). With **Navigation** on, the Map tab
+takes a click (and a drag to aim) as a Nav2 goal. The dashboard also lists and
+deletes runs and maps, edits `ZED_MOUNT` in `robot.env`, and shows topic rates
+and Jetson load. `dashboard_driver.sh` takes named arguments
+(`slam= nav2= zed= record= map=`) and still accepts the older positional form.
+
 The full-stack setup below is for subsequent milestones.
 
 ## What runs on the Jetson
