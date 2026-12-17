@@ -54,16 +54,20 @@ def test_looks_then_viewpoint_into_unknown_then_home():
     assert g[3] == "view" and abs(g[2]) < math.radians(60)   # faces the unknown half (+x)
     ex.goal_finished(True)
     # the whole room known: one last look, then home
+    # then closer looks at the walls, one last look around, and home
     full = grid_from_map(*room_map(known_to_x=99))
-    kinds = []
-    for _ in range(4):
-        g = ex.next_goal(full, (2.0, 2.0, 0.0))
+    kinds, pose = [], (2.0, 2.0, 0.0)
+    for _ in range(60):
+        ex.observe(full, pose)
+        g = ex.next_goal(full, pose)
         if g is None:
             break
-        kinds.append(g[3])
+        kinds.append(ex.goal_phase if g[3] == "view" else g[3])
+        pose = g[:3]
+        ex.observe(full, pose)
         ex.goal_finished(True)
-    assert kinds == ["look", "look", "home"]
-    assert ex.state == "done" and ex.done_goals == 1
+    assert "quality" in kinds and kinds[-3:] == ["look", "look", "home"], kinds
+    assert ex.state == "done"
 
 
 def test_failed_viewpoints_are_skipped_and_failures_end_it():
@@ -192,10 +196,77 @@ def test_last_look_around_happens_once():
     ex.looks = []
     ex.final_look_done = True
     from go2_jetson import explorer as e
-    orig = e.plan_next, e.coverage
-    e.plan_next, e.coverage = (lambda *a, **k: None), (lambda g: {"known_m2": 1.0})
+    orig = e.plan_next
+    e.plan_next = lambda *a, **k: None
     try:
-        g = ex.next_goal(object(), (0.0, 0.0, 0.0))
+        g = ex.next_goal(grid_from_map(*room_map(known_to_x=99)), (0.0, 0.0, 0.0))
     finally:
-        e.plan_next, e.coverage = orig
+        e.plan_next = orig
     assert g[3] == "home"
+
+
+def _saved_map(name):
+    import os
+    from PIL import Image
+    path = os.path.expanduser(f"~/go2_runs")
+    runs = [d for d in os.listdir(path) if d.endswith(name)] if os.path.isdir(path) else []
+    if not runs:
+        return None
+    img = np.array(Image.open(f"{path}/{runs[0]}/map/{name}.pgm"))[::-1]
+    data = np.full(img.shape, -1, np.int16)
+    data[img >= 250] = 0
+    data[img <= 5] = 100
+    return grid_from_map(data.reshape(-1), img.shape[1], img.shape[0], 0.05, (-8.0, -8.0))
+
+
+def test_closed_room_gets_closer_looks_then_ends():
+    """explore_6 (a closed room): no frontier, but walls and furniture to see close; once
+    every surface was seen close from its viewpoint, exploration ends."""
+    import pytest
+    g = _saved_map("explore_6")
+    if g is None:
+        pytest.skip("explore_6 not on this machine")
+    t = [0.0]
+    ex = Exploration(robot_params(), clock=lambda: t[0], settle_s=0, max_minutes=60)
+    ex.start((0.0, 0.0, 0.0))
+    ex.looks = []
+    pose, kinds = (0.0, 0.0, 0.0), []
+    for _ in range(40):
+        ex.observe(g, pose)
+        goal = ex.next_goal(g, pose)
+        if goal is None:
+            break
+        kinds.append(goal[3] if goal[3] != "view" else ex.goal_phase or "view")
+        pose = goal[:3]
+        ex.observe(g, pose)
+        ex.goal_finished(True)
+        if ex.state != "exploring":
+            break
+    assert "quality" in kinds
+    assert ex.state in ("returning", "done"), kinds
+
+
+def test_open_map_ends_when_frontiers_add_nothing():
+    """explore_7: frontiers through doors and gaps that a static map never fills; after three
+    frontier views that add nothing it moves on to closer looks and then ends."""
+    import pytest
+    g = _saved_map("explore_7")
+    if g is None:
+        pytest.skip("explore_7 not on this machine")
+    t = [0.0]
+    ex = Exploration(robot_params(), clock=lambda: t[0], settle_s=0, max_minutes=60)
+    ex.start((0.0, 0.0, 0.0))
+    ex.looks = []
+    pose, phases = (0.0, 0.0, 0.0), []
+    for _ in range(60):
+        ex.observe(g, pose)
+        goal = ex.next_goal(g, pose)
+        if goal is None or ex.state != "exploring":
+            break
+        phases.append(ex.goal_phase or goal[3])
+        pose = goal[:3]
+        ex.observe(g, pose)
+        ex.goal_finished(True)
+    assert phases.count("frontier") <= 3 + 6, phases
+    assert ex.state in ("returning", "done"), phases
+    print(len(phases), phases)

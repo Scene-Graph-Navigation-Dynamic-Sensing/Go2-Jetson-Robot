@@ -8,8 +8,13 @@ navigation/exploration.py) and sends it to Nav2. It plans again after every goal
   start:  the robot first turns in place (three 120 degree turns) to see around itself
   round:  plan_next() -> NavigateToPose(viewpoint) -> wait -> plan again
   failed: a viewpoint Nav2 cannot reach is skipped from then on
-  done:   no viewpoint with enough new area is left, the time limit is reached, or
-          too many goals in a row failed; then it walks back to where it started
+  closer: once no frontier is left (or the last three frontier viewpoints added almost
+          nothing), it walks to the walls and furniture the camera has not yet seen from
+          close by (the sim's "quality" phase), for a better scene graph
+  bound:  only the area within `radius_m` of the start counts, so a door or a gap in a
+          wall does not send it through the whole building
+  done:   nothing left to see, the time limit is reached, or too many goals in a row
+          failed; then it walks back to where it started
 
 Control: std_msgs/String on /go2_jetson/explore, "start" or "stop".
 Status:  std_msgs/String JSON on /go2_jetson/exploration (latched), for the dashboard and
@@ -24,7 +29,8 @@ import time
 
 import numpy as np
 
-from go2_jetson.frontier import ExplorationGrid, ExploreParams, coverage, plan_next
+from go2_jetson.frontier import (OCCUPIED, ExplorationGrid, ExploreParams, coverage, plan_next,
+                                 visible_cells)
 
 OCCUPIED_MIN = 65          # OccupancyGrid value from which a cell counts as occupied
 SURE = 4.0                 # log-odds given to known cells when the grid is rebuilt from /map
@@ -46,7 +52,7 @@ def robot_params(**overrides) -> ExploreParams:
     depth map is coarser and the body sways), only the frontier phase (no "seen close" data
     from /map), and the gate's speeds for the tour order."""
     p = ExploreParams(hard_radius=0.3, soft_radius=0.5, min_gain=150, fov_deg=100.0, max_range=3.5,
-                      speed=0.2, turn_rate=0.5, quality=False)
+                      speed=0.2, turn_rate=0.5, quality=True, quality_min_gain=15, close_range=2.0)
     for k, v in overrides.items():
         setattr(p, k, v)
     return p
@@ -59,7 +65,8 @@ class Exploration:
 
     def __init__(self, params: ExploreParams | None = None, max_minutes: float = 15.0,
                  max_failures: int = 4, return_home: bool = True, clock=time.monotonic,
-                 settle_s: float = 2.5, revisit_m: float = 0.6, revisit_deg: float = 60.0):
+                 settle_s: float = 2.5, revisit_m: float = 0.6, revisit_deg: float = 60.0,
+                 radius_m: float = 6.0, stall_m2: float = 0.5, stall_views: int = 3):
         self.params = params or robot_params()
         self.max_s, self.max_failures, self.return_home = max_minutes * 60.0, max_failures, return_home
         self.clock = clock
@@ -79,6 +86,54 @@ class Exploration:
         # show nothing new (the frontier there is one the camera cannot fill), so skip it
         self.revisit_m, self.revisit_rad = revisit_m, math.radians(revisit_deg)
         self.viewed = []
+        # surfaces seen from within close_range, as absolute cells (the map grows, so its
+        # origin moves): the "quality" phase walks to the ones not seen close yet
+        self.close_cells = set()
+        self.radius_m = radius_m
+        # frontier viewpoints that added less than stall_m2 each, stall_views in a row: the
+        # frontiers left are ones the camera cannot fill (glass, far floor, sensor noise)
+        self.stall_m2, self.stall_views = stall_m2, stall_views
+        self.low_gain_in_row, self.frontier_done = 0, False
+        self.known_at_send, self.goal_phase = None, None
+        self.phase = "frontier"
+
+    # -- what the camera saw ----------------------------------------------------------
+
+    def observe(self, grid: ExplorationGrid | None, pose) -> None:
+        """Marks the surfaces in view within close_range as seen close (call about 1 Hz)."""
+        if grid is None or pose is None or self.state != "exploring":
+            return
+        st = grid.state()
+        c = grid.to_cell((pose[0], pose[1]))[0]
+        if not grid.inside(c)[0]:
+            return
+        flat = visible_cells(st, (c[0] + 0.5, c[1] + 0.5), pose[2], grid.resolution,
+                             fov=math.radians(self.params.fov_deg), max_range=self.params.close_range, peek=0.0)
+        flat = flat[st.reshape(-1)[flat] == OCCUPIED]
+        iy, ix = np.divmod(flat, st.shape[1])
+        ox, oy = (int(round(o / grid.resolution)) for o in grid.origin)
+        self.close_cells.update(zip((ix + ox).tolist(), (iy + oy).tolist()))
+
+    def _prepared(self, grid: ExplorationGrid) -> ExplorationGrid:
+        """The grid for the planner: cells beyond radius_m of the start become walls already
+        seen close (no frontier, no target there), and close-seen surfaces are filled in."""
+        h, w = grid.logodds.shape
+        res = grid.resolution
+        ox, oy = (int(round(o / res)) for o in grid.origin)
+        lo = grid.logodds.copy()
+        close = np.zeros((h, w), bool)
+        if self.close_cells:
+            cells = np.array(list(self.close_cells))
+            ix, iy = cells[:, 0] - ox, cells[:, 1] - oy
+            ok = (ix >= 0) & (ix < w) & (iy >= 0) & (iy < h)
+            close[iy[ok], ix[ok]] = True
+        if self.home is not None and self.radius_m > 0:
+            ys, xs = np.mgrid[0:h, 0:w]
+            far = np.hypot(grid.origin[0] + (xs + 0.5) * res - self.home[0],
+                           grid.origin[1] + (ys + 0.5) * res - self.home[1]) > self.radius_m
+            lo[far] = SURE
+            close |= far
+        return ExplorationGrid(origin=grid.origin, resolution=res, logodds=lo, close_seen=close)
 
     # -- commands -------------------------------------------------------------------
 
@@ -91,6 +146,9 @@ class Exploration:
         self.started = self.clock()
         self.params.skip_xy = []
         self.viewed, self.hold_until = [], 0.0
+        self.close_cells = set()
+        self.low_gain_in_row, self.frontier_done = 0, False
+        self.known_at_send, self.goal_phase, self.phase = None, None, "frontier"
         self.done_goals = self.failed_goals = self.failures_in_row = 0
         self.final_look_done = False
         self.looks = [_wrap(pose[2] + k * 2 * math.pi / 3) for k in (1, 2, 3)]
@@ -125,9 +183,21 @@ class Exploration:
             return None
         if self.clock() < self.hold_until:
             return None
+        if self.goal_phase == "frontier" and self.known_at_send is not None:
+            if self.known_m2 - self.known_at_send < self.stall_m2:
+                self.low_gain_in_row += 1
+            else:
+                self.low_gain_in_row = 0
+            if self.low_gain_in_row >= self.stall_views:
+                self.frontier_done = True
+        self.goal_phase = None
+        params = self.params
+        if self.frontier_done:   # no frontier phase: only closer looks are left
+            params = ExploreParams(**{**self.params.__dict__, "min_gain": 10 ** 9})
+        grid = self._prepared(grid)
         plan = None
         for _ in range(6):
-            plan = plan_next(grid, (pose[0], pose[1], pose[2]), self.params)
+            plan = plan_next(grid, (pose[0], pose[1], pose[2]), params)
             if plan is None or not self._seen_before(plan.goal.xy, plan.goal.yaw):
                 break
             self.params.skip_xy.append(tuple(plan.goal.xy))
@@ -140,14 +210,19 @@ class Exploration:
                 self.goal = (pose[0], pose[1], self.looks.pop(0), "look")
                 self.message = "No frontier left; a last look around."
                 return self.goal
-            return self._finish("Room explored: no frontier with enough new area is left.")
-        self.frontiers = plan.n_clusters
+            return self._finish("Room explored and every surface seen close.")
+        self.frontiers = plan.n_clusters if plan.phase == "frontier" else 0
+        self.phase, self.goal_phase, self.known_at_send = plan.phase, plan.phase, self.known_m2
         # the last look around happens once per run: repeating it after every new viewpoint
         # turned the robot in circles on the spot (frontiers the camera never fills)
         vp = plan.goal
         self.goal = (vp.xy[0], vp.xy[1], vp.yaw, "view")
-        self.message = (f"Walking to viewpoint {self.done_goals + 1} at {vp.xy[0]:.2f}, {vp.xy[1]:.2f} "
-                        f"({plan.n_clusters} frontier groups left).")
+        if plan.phase == "frontier":
+            self.message = (f"Walking to viewpoint {self.done_goals + 1} at {vp.xy[0]:.2f}, {vp.xy[1]:.2f} "
+                            f"({plan.n_clusters} unexplored areas left).")
+        else:
+            self.message = (f"Room mapped; closer look {self.done_goals + 1} at {vp.xy[0]:.2f}, {vp.xy[1]:.2f} "
+                            f"({plan.n_clusters} surfaces not yet seen close).")
         return self.goal
 
     def _seen_before(self, xy, yaw) -> bool:
@@ -196,7 +271,7 @@ class Exploration:
         elapsed = 0.0 if self.started is None else self.clock() - self.started
         return {"state": self.state, "message": self.message, "viewpoints": self.done_goals,
                 "failed": self.failed_goals, "frontiers": self.frontiers,
-                "known_m2": round(self.known_m2, 1), "elapsed_s": round(elapsed),
+                "known_m2": round(self.known_m2, 1), "elapsed_s": round(elapsed), "phase": self.phase,
                 "goal": None if self.goal is None else [round(self.goal[0], 2), round(self.goal[1], 2),
                                                         round(self.goal[2], 2), self.goal[3]]}
 
@@ -228,7 +303,8 @@ def main():
             self.goal_timeout = float(p("goal_timeout_s", 90.0))
             self.ex = Exploration(robot_params(hard_radius=float(p("hard_radius", 0.3)),
                                                soft_radius=float(p("soft_radius", 0.5)),
-                                               min_gain=int(p("min_gain", 40))),
+                                               min_gain=int(p("min_gain", 150))),
+                                  radius_m=float(p("radius_m", 6.0)),
                                   max_minutes=float(p("max_minutes", 15.0)),
                                   max_failures=int(p("max_failures", 4)),
                                   return_home=bool(p("return_home", True)))
@@ -291,8 +367,10 @@ def main():
                 self.get_logger().warning("goal took too long; skipping it")
                 self.cancel()
                 self.ex.goal_finished(False)
+            grid, pose = (self.grid(), self.pose()) if self.ex.state == "exploring" else (None, None)
+            self.ex.observe(grid, pose)
             if not self.busy:
-                goal = self.ex.next_goal(self.grid(), self.pose()) if self.ex.state == "exploring" else None
+                goal = self.ex.next_goal(grid, pose) if self.ex.state == "exploring" else None
                 if goal is None:
                     goal = self.ex.returning_goal() if self.ex.goal is not None else None
                 if goal is not None:
