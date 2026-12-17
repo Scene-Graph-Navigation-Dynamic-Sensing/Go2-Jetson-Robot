@@ -14,6 +14,8 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
+from go2_jetson.sensors import zed_camera, zed_mount_tf
+
 
 def env(name, default):
     return os.environ.get(name, default)
@@ -33,27 +35,8 @@ def generate_launch_description():
             "slam": PythonExpression(["'true' if '", slam, "' == 'mapping' else 'false'"]),
         }.items())
 
-    camera = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(os.path.join(
-            get_package_share_directory("zed_wrapper"), "launch", "zed_camera.launch.py")),
-        condition=IfCondition(zed),
-        launch_arguments={
-            # Our unit reports itself as a ZED 2 (USB id 2b03:f780). Set ZED_MODEL in robot.env.
-            "camera_model": env("ZED_MODEL", "zed2"), "camera_name": "zed",
-            # The Go2 driver owns odom -> base_link; the ZED must not publish TF too.
-            "publish_tf": "false", "publish_map_tf": "false",
-            "ros_params_override_path": os.path.join(share, "config", "zed_override.yaml"),
-        }.items())
-
-    # Where the camera sits on the robot. Measure it and set ZED_MOUNT in robot.env:
-    # "x y z roll pitch yaw" in metres and radians, from base_link to zed_camera_link.
-    mount = env("ZED_MOUNT", "0.25 0.0 0.12 0.0 0.0 0.0").split()
-    camera_tf = Node(
-        package="tf2_ros", executable="static_transform_publisher", name="zed_mount_tf",
-        condition=IfCondition(zed),
-        arguments=["--x", mount[0], "--y", mount[1], "--z", mount[2],
-                   "--roll", mount[3], "--pitch", mount[4], "--yaw", mount[5],
-                   "--frame-id", "base_link", "--child-frame-id", "zed_camera_link"])
+    camera = zed_camera(share, get_package_share_directory("zed_wrapper"), IfCondition(zed))
+    camera_tf = zed_mount_tf(IfCondition(zed))
 
     gate = Node(
         package="go2_jetson", executable="gate", name="go2_jetson_gate", output="screen",

@@ -6,32 +6,19 @@ Save the map with scripts/save_map.sh before stopping.
 """
 
 import os
-import time
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, ExecuteProcess,
-                            IncludeLaunchDescription, OpaqueFunction)
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
-
-def topics(share):
-    with open(os.path.join(share, "config", "record_topics.txt")) as f:
-        return [t.strip() for t in f if t.strip() and not t.startswith("#")]
+from go2_jetson.sensors import bag_recorder
 
 
 def bag(context):
-    share = get_package_share_directory("go2_jetson")
     name = LaunchConfiguration("name").perform(context)
-    runs = os.path.expanduser(os.environ.get("RUNS_DIR", "~/go2_runs"))
-    os.makedirs(runs, exist_ok=True)
-    out = os.path.join(runs, f"{time.strftime('%Y%m%d_%H%M%S')}_{name}")
-    print(f"Recording to {out}", flush=True)
-    return [ExecuteProcess(
-        cmd=["ros2", "bag", "record", "-o", out, "-s", "mcap",
-             "--storage-preset-profile", "zstd_fast", *topics(share)],
-        output="screen")]
+    return [bag_recorder(get_package_share_directory("go2_jetson"), name)]
 
 
 def generate_launch_description():
