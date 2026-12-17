@@ -52,7 +52,7 @@ def robot_params(**overrides) -> ExploreParams:
     depth map is coarser and the body sways), only the frontier phase (no "seen close" data
     from /map), and the gate's speeds for the tour order."""
     p = ExploreParams(hard_radius=0.3, soft_radius=0.5, min_gain=150, fov_deg=100.0, max_range=3.5,
-                      speed=0.2, turn_rate=0.5, quality=True, quality_min_gain=15, close_range=2.0)
+                      speed=0.2, turn_rate=0.5, quality=True, quality_min_gain=15, close_range=1.5)
     for k, v in overrides.items():
         setattr(p, k, v)
     return p
@@ -114,9 +114,11 @@ class Exploration:
         ox, oy = (int(round(o / grid.resolution)) for o in grid.origin)
         self.close_cells.update(zip((ix + ox).tolist(), (iy + oy).tolist()))
 
-    def _prepared(self, grid: ExplorationGrid) -> ExplorationGrid:
+    def _prepared(self, grid: ExplorationGrid, pose=None) -> ExplorationGrid:
         """The grid for the planner: cells beyond radius_m of the start become walls already
-        seen close (no frontier, no target there), and close-seen surfaces are filled in."""
+        seen close (no frontier, no target there), close-seen surfaces are filled in, and
+        the floor under the robot is free (the planner starts nowhere otherwise: under the
+        body the camera sees nothing, and an unknown start cell means "no plan")."""
         h, w = grid.logodds.shape
         res = grid.resolution
         ox, oy = (int(round(o / res)) for o in grid.origin)
@@ -133,6 +135,11 @@ class Exploration:
                            grid.origin[1] + (ys + 0.5) * res - self.home[1]) > self.radius_m
             lo[far] = SURE
             close |= far
+        if pose is not None:
+            ys, xs = np.mgrid[0:h, 0:w]
+            under = np.hypot(grid.origin[0] + (xs + 0.5) * res - pose[0],
+                             grid.origin[1] + (ys + 0.5) * res - pose[1]) <= self.params.soft_radius
+            lo[under] = -SURE
         return ExplorationGrid(origin=grid.origin, resolution=res, logodds=lo, close_seen=close)
 
     # -- commands -------------------------------------------------------------------
@@ -194,7 +201,7 @@ class Exploration:
         params = self.params
         if self.frontier_done:   # no frontier phase: only closer looks are left
             params = ExploreParams(**{**self.params.__dict__, "min_gain": 10 ** 9})
-        grid = self._prepared(grid)
+        grid = self._prepared(grid, pose)
         plan = None
         for _ in range(6):
             plan = plan_next(grid, (pose[0], pose[1], pose[2]), params)
@@ -303,7 +310,11 @@ def main():
             self.goal_timeout = float(p("goal_timeout_s", 90.0))
             self.ex = Exploration(robot_params(hard_radius=float(p("hard_radius", 0.3)),
                                                soft_radius=float(p("soft_radius", 0.5)),
-                                               min_gain=int(p("min_gain", 150))),
+                                               min_gain=int(p("min_gain", 150)),
+                                               # "seen well" for objects: depth and detection
+                                               # degrade fast beyond this (ZED 2 at 640x360)
+                                               close_range=float(p("close_range", 1.5)),
+                                               quality=bool(p("closer_looks", True))),
                                   radius_m=float(p("radius_m", 6.0)),
                                   max_minutes=float(p("max_minutes", 15.0)),
                                   max_failures=int(p("max_failures", 4)),

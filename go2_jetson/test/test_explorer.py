@@ -216,7 +216,10 @@ def _saved_map(name):
     data = np.full(img.shape, -1, np.int16)
     data[img >= 250] = 0
     data[img <= 5] = 100
-    return grid_from_map(data.reshape(-1), img.shape[1], img.shape[0], 0.05, (-8.0, -8.0))
+    import yaml
+    meta = yaml.safe_load(open(f"{path}/{runs[0]}/map/{name}.yaml"))
+    return grid_from_map(data.reshape(-1), img.shape[1], img.shape[0], float(meta["resolution"]),
+                         tuple(meta["origin"][:2]))
 
 
 def test_closed_room_gets_closer_looks_then_ends():
