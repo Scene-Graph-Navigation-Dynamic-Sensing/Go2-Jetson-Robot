@@ -26,6 +26,14 @@ The mapping and Nav2 checkboxes start optional local ROS components through
 that same gate; autonomous movement still needs physical validation.
 Hardware movement remains to be validated with the real robot.
 
+Camera and recording from the dashboard (branch `feat/zed-camera`, needs the
+ZED wrapper built in `ZED_WS`): tick **ZED camera** to start the camera with its
+mount TF (`ZED_MOUNT`), and type a **Record** run name to write an MCAP bag of
+`record_topics.txt` to `~/go2_runs/<date>_<time>_<name>`. With **Build map** on,
+**Save map** stores the slam_toolbox map in `~/go2_maps` and in the run folder.
+Recording stops on Disconnect. Convert a run for the scene graph pipeline with
+`scripts/prepare_go2_bag.py` in the main repository.
+
 The full-stack setup below is for subsequent milestones.
 
 ## What runs on the Jetson
