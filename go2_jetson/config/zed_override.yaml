@@ -11,5 +11,8 @@
       pub_downscale_factor: 2.0
       pub_frame_rate: 10.0
     depth:
+      # NEURAL over NEURAL_LIGHT: same rate on the Orin Nano (8 Hz measured), about 26% GPU.
+      # Detection runs on the server, so the Jetson GPU has room for the better depth.
+      depth_mode: 'NEURAL'
       min_depth: 0.3
       max_depth: 10.0
