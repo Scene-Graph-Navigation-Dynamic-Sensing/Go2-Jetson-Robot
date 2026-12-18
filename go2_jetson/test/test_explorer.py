@@ -297,3 +297,24 @@ def test_a_view_ending_far_from_the_viewpoint_is_a_failure():
     assert ex.timeout_s(ex.goal) == 180.0
     ex.goal_finished(True, (2.0, 2.0, 0.0))
     assert ex.failed_goals == 1 and ex.done_goals == 0
+
+
+def test_steps_out_before_turning_in_place():
+    grid = grid_from_map(*room_map(known_to_x=99))
+    ex = Exploration(robot_params(), settle_s=0)
+    ex.start((0.12, 2.0, 0.0))            # 0.1 m from the wall, three looks queued
+    g = ex.next_goal(grid, (0.12, 2.0, 0.0))
+    assert g[3] == "escape"
+    ex.goal_finished(True, (g[0], g[1], 0.0))
+    assert ex.next_goal(grid, (g[0], g[1], 0.0))[3] == "look"
+
+
+def test_go2_behaviour_tree_is_used_with_the_zed_params():
+    import os
+    from go2_jetson.dashboard_navigation import navigation_nodes
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    os.environ["MAP_SOURCE"], os.environ["ROS_DISTRO"] = "zed", "jazzy"
+    xml = open(os.path.join(here, "config", "bt_go2_navigate.xml")).read()
+    assert 'backup_speed="0.2"' in xml
+    nodes = navigation_nodes(here)
+    assert len(nodes) >= 7

@@ -25,8 +25,13 @@ def navigation_nodes(share, condition=None):
          [("cmd_vel", "/go2/navigation/raw"), ("cmd_vel_smoothed", "/go2/input/navigation")]),
     ]
     extra = {"condition": condition} if condition is not None else {}
+    common = {"use_sim_time": False, "enable_stamped_cmd_vel": False}
+    # the Go2 behaviour tree (back-up at a speed the Go2 steps at), for the ZED setup
+    bt = os.path.join(share, "config", "bt_go2_navigate.xml")
+    per_node = {"bt_navigator": {"default_nav_to_pose_bt_xml": bt}} \
+        if params.endswith("nav2_zed.yaml") else {}
     nodes = [Node(package=pkg, executable=name, name=name, output="screen",
-                  parameters=[params, {"use_sim_time": False, "enable_stamped_cmd_vel": False}],
+                  parameters=[params, {**common, **per_node.get(name, {})}],
                   remappings=remap, **extra) for pkg, name, remap in servers]
     nodes.append(Node(package="nav2_lifecycle_manager", executable="lifecycle_manager",
                       name="dashboard_navigation_lifecycle", output="screen",

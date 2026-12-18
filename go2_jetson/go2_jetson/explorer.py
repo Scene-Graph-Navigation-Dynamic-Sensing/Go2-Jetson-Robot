@@ -240,7 +240,15 @@ class Exploration:
             return self._finish(f"Time limit of {self.max_s / 60:.0f} min reached.")
         if self.failures_in_row >= self.max_failures:
             return self._finish(f"{self.failures_in_row} goals in a row could not be reached.")
+        # step out before turning too: the body corners sweep about 0.41 m in a turn
+        target = self.escape_target(grid, pose) if grid is not None and self.escapes_in_row < 2 else None
+        if target is not None:
+            self.escapes_in_row += 1
+            self.goal = (target[0], target[1], pose[2], "escape")
+            self.message = "Too close to an obstacle: stepping out first."
+            return self.goal
         if self.looks:
+            self.escapes_in_row = 0
             self.goal = (pose[0], pose[1], self.looks.pop(0), "look")
             return self.goal
         if grid is None:
@@ -259,12 +267,6 @@ class Exploration:
         params = self.params
         if self.frontier_done:   # no frontier phase: only closer looks are left
             params = ExploreParams(**{**self.params.__dict__, "min_gain": 10 ** 9})
-        target = self.escape_target(grid, pose) if self.escapes_in_row < 2 else None
-        if target is not None:
-            self.escapes_in_row += 1
-            self.goal = (target[0], target[1], pose[2], "escape")
-            self.message = "Too close to an obstacle: stepping out first."
-            return self.goal
         original = grid
         grid = self._prepared(grid, pose)
         self.seen_close = self._seen_close_share(grid, original)
