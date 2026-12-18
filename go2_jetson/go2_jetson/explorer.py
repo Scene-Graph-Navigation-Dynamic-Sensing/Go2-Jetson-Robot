@@ -273,12 +273,17 @@ class Exploration:
         if self.frontier_done and self.seen_close >= self.close_stop:
             return self._finish(f"Room explored; {self.seen_close:.0%} of the surfaces seen close.")
         plan = None
+        revisits = 0
         for _ in range(6):
             plan = plan_next(grid, (pose[0], pose[1], pose[2]), params)
             if plan is None or not self._seen_before(plan.goal.xy, plan.goal.yaw):
                 break
             self.params.skip_xy.append(tuple(plan.goal.xy))
-            plan = None
+            plan, revisits = None, revisits + 1
+        if plan is None and revisits == 6:
+            # six viewpoints in a row were already visited: skip them and plan again next round
+            # (ending here stopped explore_9 with 83% of the surfaces not yet seen close)
+            return None
         if plan is None:
             if not self.final_look_done:
                 # one more look around before calling it done: the map may have grown behind
@@ -287,7 +292,8 @@ class Exploration:
                 self.goal = (pose[0], pose[1], self.looks.pop(0), "look")
                 self.message = "No frontier left; a last look around."
                 return self.goal
-            return self._finish("Room explored and every surface seen close.")
+            return self._finish(f"Room explored: no viewpoint left that shows something new "
+                                f"({self.seen_close:.0%} of the surfaces seen close).")
         self.escapes_in_row = 0
         self.frontiers = plan.n_clusters if plan.phase == "frontier" else 0
         self.phase, self.goal_phase, self.known_at_send = plan.phase, plan.phase, self.known_m2
