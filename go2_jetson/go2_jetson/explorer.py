@@ -82,7 +82,7 @@ class Exploration:
         self.clock = clock
         self.state, self.message = "idle", "Press Explore to start."
         self.home = None
-        self.started = None
+        self.started = self.ended = None
         self.looks = []            # turns still to do at the start
         self.goal = None           # the goal Nav2 is working on
         self.done_goals = self.failed_goals = self.failures_in_row = 0
@@ -208,7 +208,7 @@ class Exploration:
             self.state, self.message = "failed", "No robot position in the map: connect with Build map."
             return
         self.home = tuple(pose)
-        self.started = self.clock()
+        self.started, self.ended = self.clock(), None
         self.params.skip_xy = []
         self.viewed, self.hold_until = [], 0.0
         self.close_cells = set()
@@ -357,7 +357,10 @@ class Exploration:
         return self.goal if self.state == "returning" else None
 
     def status(self) -> dict:
-        elapsed = 0.0 if self.started is None else self.clock() - self.started
+        if self.state in ("done", "failed", "stopped") and self.ended is None and self.started is not None:
+            self.ended = self.clock()          # the dashboard timer stops when the run ends
+        end = self.ended if self.ended is not None else self.clock()
+        elapsed = 0.0 if self.started is None else end - self.started
         return {"state": self.state, "message": self.message, "viewpoints": self.done_goals,
                 "failed": self.failed_goals, "frontiers": self.frontiers,
                 "known_m2": round(self.known_m2, 1), "elapsed_s": round(elapsed), "phase": self.phase,

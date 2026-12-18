@@ -118,7 +118,8 @@ local_costmap:
           expected_update_rate: 0.0
         # The Go2's own lidar scan: all around the body, catches what the ZED cannot see.
         scan:
-          topic: /scan
+          # without the lidar's hits on the robot itself (scan_body_filter.py)
+          topic: /scan_filtered
           data_type: LaserScan
           marking: true
           clearing: true
@@ -182,7 +183,8 @@ global_costmap:
           expected_update_rate: 0.0
         # The Go2's own lidar scan: all around the body, catches what the ZED cannot see.
         scan:
-          topic: /scan
+          # without the lidar's hits on the robot itself (scan_body_filter.py)
+          topic: /scan_filtered
           data_type: LaserScan
           marking: true
           clearing: true

@@ -37,6 +37,9 @@ def navigation_nodes(share, condition=None):
                       name="dashboard_navigation_lifecycle", output="screen",
                       parameters=[{"use_sim_time": False, "autostart": True,
                                    "node_names": [name for _, name, _ in servers]}], **extra))
+    # The lidar sees parts of the robot: drop those hits before the costmaps (nav2_zed.yaml).
+    nodes.append(Node(package="go2_jetson", executable="scan_body_filter", name="scan_body_filter",
+                      output="screen", parameters=[{"use_sim_time": False}], **extra))
     # Frontier exploration: idle until "start" on /go2_jetson/explore (dashboard Explore button).
     nodes.append(Node(package="go2_jetson", executable="explorer", name="explorer", output="screen",
                       parameters=[{"use_sim_time": False}], **extra))

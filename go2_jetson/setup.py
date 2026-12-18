@@ -20,5 +20,6 @@ setup(
                                        "task_goals = go2_jetson.task_goals:main",
                                        "zed_localization = go2_jetson.zed_localization:main",
                                        "depth_grid = go2_jetson.depth_grid:main",
-                                       "explorer = go2_jetson.explorer:main"]},
+                                       "explorer = go2_jetson.explorer:main",
+                                       "scan_body_filter = go2_jetson.scan_body_filter:main"]},
 )
