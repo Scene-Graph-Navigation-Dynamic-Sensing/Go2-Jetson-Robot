@@ -4,10 +4,32 @@ Code for the Jetson on our Unitree Go2 Air. The Jetson drives the robot, reads t
 ZED 2 camera, and links the robot to the lab server, which builds and updates the
 scene graph.
 
-**Status:** the full dashboard setup builds on the Jetson under ROS 2 Jazzy.
-Control policy, simulated dashboard behavior, and the ROS gate have automated
-checks. Robot connectivity, sensor feeds and physical movement still need hardware
-validation. The full navigation/ZED/server stack below remains a prototype.
+**Status (December 2026):** runs on a Jetson Orin Nano Super (L4T R39.2.1, ROS 2
+Jazzy). Driving from the web dashboard, ZED mapping and localization, Nav2 and
+autonomous frontier exploration have run on the real Go2. The server link and the
+planner's task goals are tested end to end, but not yet with the robot driving to them.
+
+```mermaid
+flowchart LR
+    subgraph server["Lab server (Tailscale)"]
+        SG["Scene graph<br/>+ LLM planner"]
+    end
+    subgraph jetson["Jetson Orin Nano (on the robot)"]
+        ZED["ZED 2<br/>RGB-D 640x360, 10 Hz"] -->|USB 3| ZT["ZED SDK tracking<br/>+ depth_grid"]
+        ZT -->|"/map, map→odom"| NAV["Nav2"]
+        LID["Go2 lidar /scan"] --> SBF["scan_body_filter"] --> NAV
+        EXP["explorer<br/>(frontier planner)"] -->|NavigateToPose| NAV
+        TG["task_goals"] -->|NavigateToPose| NAV
+        NAV -->|cmd_vel| GATE["Safety gate<br/>0.2 m/s, 0.5 rad/s"]
+        DASH["Web dashboard :8090"] --> GATE
+        DASH -->|"/go2_jetson/explore"| EXP
+        GATE --> DRV["go2_ros2_sdk driver"]
+        REC["MCAP recorder<br/>~/go2_runs"]
+    end
+    DRV -->|"WebRTC, robot hotspot"| GO2["Unitree Go2 Air"]
+    GO2 -->|odom, lidar| DRV
+    SG <-->|"Zenoh: /task/goal, /task/status, heartbeat"| TG
+```
 
 ## Dashboard first (current hardware milestone)
 
@@ -54,6 +76,66 @@ and Jetson load. `dashboard_driver.sh` takes named arguments
 **Ask the robot** (the command box) publishes the text on `/task/command` and
 shows what the planner reports on `/task/status`; see
 [docs/task_topics.md](docs/task_topics.md).
+
+## Autonomous exploration
+
+The robot maps a room it has never seen, for the first scene graph. Tick **ZED
+camera**, **Build map** and **Navigation**, press **Resume**, then **Explore**. The
+button publishes `start` / `stop` on `/go2_jetson/explore`. Progress is on
+`/go2_jetson/exploration` (latched JSON), and each goal is one JSON line in
+`~/go2_runs/explore_logs/`.
+
+`go2_jetson/explorer.py` runs the planner from the Isaac sim unchanged
+(`frontier.py` = `navigation/exploration.py` in the main repo, FUEL-style). Each round
+it reads `/map`, picks the next viewpoint, sends it to Nav2, and plans again with the
+new depth (receding horizon).
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Look: Explore
+    Look: Look around<br/>(3 x 120° turns)
+    Frontier: Frontier viewpoints<br/>(reveal unknown floor)
+    Closer: Closer looks<br/>(surfaces within 1.5 m)
+    Home: Walk back to start
+    Look --> Frontier
+    Frontier --> Frontier: goal done or skipped
+    Frontier --> Closer: no frontier left, or<br/>3 views added < 0.5 m²
+    Closer --> Closer: next surface
+    Closer --> Home: 85% seen close,<br/>or nothing reachable
+    Frontier --> Home: 15 min, or 4 failures in a row
+    Home --> [*]
+```
+
+The planner in the sim (Replica room_0). The same code runs on the robot: unknown is
+grey, free white, obstacles blue. The red line is the path to the next viewpoint; the
+dashed line is the tour through the closer-look viewpoints.
+
+![Frontier planner in the Isaac sim, room_0](docs/images/explore_planner_sim_room_0.png)
+
+Robustness steps taken over from the sim (details in the module docstring):
+
+| Step | What it does |
+|---|---|
+| Step out | Closer than 0.25 m to an obstacle, the robot first walks straight to 0.32 m clearance (Nav2 cannot plan from there) |
+| Stuck cancel | Less than 0.25 m (or 30°) progress in 40 s cancels the goal |
+| Reach check | A viewpoint counts only if the robot ends within 0.5 m of it |
+| Own timeouts | Frontier 180 s, closer look 90 s, look 45 s, home 240 s |
+| Area bound | Only the area within 6 m of the start counts |
+| Behaviour tree | `config/bt_go2_navigate.xml`: back-up at 0.2 m/s (the gate's limit), 30 s for back-up and spin |
+
+**Lidar hits on the body.** In explore_11 (2026-12-18), most `/scan` messages
+had points inside the robot's own footprint. Nav2 saw an obstacle under the robot
+and every goal failed. `scan_body_filter` now removes ranges inside the footprint
+plus 5 cm before the costmaps see them.
+
+```mermaid
+xychart-beta
+    title "Scans with points inside the footprint"
+    x-axis ["explore_9", "explore_11"]
+    y-axis "share of /scan messages (%)" 0 --> 60
+    bar [2, 53]
+```
 
 The full-stack setup below is for subsequent milestones.
 
@@ -133,6 +215,12 @@ refused. Raw velocity and `webrtc_req` do not cross the link at all.
 - `go2_jetson/`: ROS package
   - `launch/robot|record|online.launch.py`
   - `go2_jetson/gate_node.py`, `safety.py`: the safety gate (tests in `test/`)
+  - `go2_jetson/explorer.py`, `frontier.py`: autonomous exploration
+  - `go2_jetson/zed_mapping.py`, `zed_localization.py`, `depth_grid.py`: map and
+    position from the ZED
+  - `go2_jetson/scan_body_filter.py`: removes the lidar's hits on the robot
+  - `go2_jetson/task_goals.py`: drives to the server planner's targets
+  - `config/nav2_zed.yaml`, `bt_go2_navigate.xml`: Nav2 on the ZED map
   - `config/nav2_params.yaml` (Humble, from go2_ros2_sdk, slowed to 0.4 m/s),
     `nav2_params_jazzy.yaml` (made by `tools/make_nav2_jazzy.py`),
     `slam_localization.yaml`, `zed_override.yaml`, `record_topics.txt`,
@@ -148,7 +236,8 @@ refused. Raw velocity and `webrtc_req` do not cross the link at all.
   depth is `/zed/zed_node/depth/depth_registered`. A newer wrapper may rename them
   again: compare `ros2 topic list` with `record_topics.txt` and the Zenoh configs.
 - **Camera mount:** `ZED_MOUNT` defaults to placeholder values.
-- **Speeds:** Nav2 tops out at 0.4 m/s and 0.8 rad/s because of the enclosure.
+- **Speeds:** Nav2 with the ZED map (`nav2_zed.yaml`) tops out at 0.2 m/s and
+  0.5 rad/s, the gate's limits, because of the enclosure.
 
 ## Safety
 
